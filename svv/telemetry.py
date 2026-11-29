@@ -87,10 +87,17 @@ def init_telemetry(dsn: Optional[str], release: str, environment: str = "gui") -
         # Sentry SDK not installed
         return
 
-    logging_integration = LoggingIntegration(
-        level=None,        # Do not auto-capture all logs
-        event_level=None,  # Only explicit captures / unhandled exceptions
-    )
+    logging_options = {
+        "level": None,        # Do not auto-capture all logs
+        "event_level": None,  # Only explicit captures / unhandled exceptions
+    }
+    privacy_options = {"send_default_pii": False}
+    if int(sentry_sdk.VERSION.split(".")[0]) >= 3:
+        # 3.x: "level" now means Sentry Logs, and send_default_pii was replaced
+        logging_options["breadcrumb_level"] = None
+        privacy_options = {"data_collection": {"user_info": False, "http_bodies": []}}
+
+    logging_integration = LoggingIntegration(**logging_options)
 
     integrations = [logging_integration]
     try:
@@ -114,13 +121,12 @@ def init_telemetry(dsn: Optional[str], release: str, environment: str = "gui") -
             integrations=integrations,
             before_send=_before_send,
             attach_stacktrace=True,
-            send_default_pii=False,
+            **privacy_options,
         )
 
         # Tag events as originating from the svVascularize GUI
-        with sentry_sdk.configure_scope() as scope:
-            scope.set_tag("application", "svVascularize")
-            scope.set_tag("component", "gui")
+        sentry_sdk.set_tag("application", "svVascularize")
+        sentry_sdk.set_tag("component", "gui")
 
         _ENABLED = True
 
@@ -193,7 +199,7 @@ def capture_message(message: str, level: str = "info", **tags) -> None:
     try:
         import sentry_sdk  # type: ignore[import]
 
-        with sentry_sdk.push_scope() as scope:
+        with sentry_sdk.new_scope() as scope:
             for key, value in tags.items():
                 scope.set_tag(key, value)
             sentry_sdk.capture_message(message, level=level)

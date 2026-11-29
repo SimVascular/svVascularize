@@ -3941,7 +3941,7 @@ class SolutionInspectorWidget(QWidget):
                 try:
                     import sentry_sdk  # type: ignore[import]
 
-                    with sentry_sdk.push_scope() as scope:
+                    with sentry_sdk.new_scope() as scope:
                         for key, value in tags.items():
                             scope.set_tag(key, value)
                         if traceback_str:
