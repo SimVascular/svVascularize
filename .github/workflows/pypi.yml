@@ -41,7 +41,6 @@ jobs:
       destination: ${{ steps.plan.outputs.destination }}
       current_version: ${{ steps.plan.outputs.current_version }}
       release_version: ${{ steps.plan.outputs.release_version }}
-      source_sha: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -121,7 +120,7 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare_release.outputs.source_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up Python
@@ -211,7 +210,7 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare_release.outputs.source_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up Python
@@ -249,7 +248,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare_release.outputs.source_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -285,7 +284,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare_release.outputs.source_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -300,14 +299,13 @@ jobs:
       - name: Confirm release source is current
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          SOURCE_SHA: ${{ needs.prepare_release.outputs.source_sha }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin \
             "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
           remote_sha=$(git rev-parse "refs/remotes/origin/${DEFAULT_BRANCH}")
-          if [[ "$remote_sha" != "$SOURCE_SHA" ]]; then
-            echo "::error title=Release source changed::${DEFAULT_BRANCH} advanced from ${SOURCE_SHA} to ${remote_sha} while artifacts were building. Run the workflow again."
+          if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error title=Release source changed::${DEFAULT_BRANCH} advanced from ${GITHUB_SHA} to ${remote_sha} while artifacts were building. Run the workflow again."
             exit 1
           fi
 
@@ -352,7 +350,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare_release.outputs.source_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
@@ -368,13 +366,12 @@ jobs:
           CURRENT_VERSION: ${{ needs.prepare_release.outputs.current_version }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
-          SOURCE_SHA: ${{ needs.prepare_release.outputs.source_sha }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin \
             "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
           remote_sha=$(git rev-parse "refs/remotes/origin/${DEFAULT_BRANCH}")
-          if [[ "$remote_sha" != "$SOURCE_SHA" ]]; then
+          if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
             echo "::error title=Version commit blocked::${DEFAULT_BRANCH} changed after the upload completed. The published files are intact; reconcile ${DEFAULT_BRANCH} with version ${RELEASE_VERSION} before starting another release."
             exit 1
           fi
