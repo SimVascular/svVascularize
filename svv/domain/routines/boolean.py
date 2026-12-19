@@ -30,13 +30,15 @@ def convert_to_pyvista(trimesh_object):
     return pyvista.PolyData(vertices, faces.flatten())
 
 
-def boolean(pyvista_object_1, pyvista_object_2, operation='union', fix_mesh=True, engine='manifold'):
+def boolean(pyvista_object_1, pyvista_object_2, operation='union', fix_mesh=True, engine='manifold',
+            *, allow_vtk=True):
     """
     Perform a boolean operation between two
     PyVista triangle surface meshes.
     :param pyvista_object_1:
     :param pyvista_object_2:
     :param operation:
+    :param allow_vtk: Allow PyVista operations when no Trimesh backend is available.
     :return:
     """
     if operation not in ('union', 'intersection', 'difference'):
@@ -56,6 +58,8 @@ def boolean(pyvista_object_1, pyvista_object_2, operation='union', fix_mesh=True
     else:
         # Fallback to PyVista/VTK boolean operations when no trimesh
         # boolean backend is available on the current platform.
+        if not allow_vtk:
+            raise RuntimeError("A Trimesh backend is required. Run `pip install manifold3d`.")
         if operation == 'union':
             result = pyvista_object_1.boolean_union(pyvista_object_2)
         elif operation == 'intersection':
