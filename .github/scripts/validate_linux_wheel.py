@@ -82,31 +82,12 @@ def _python_selector() -> str:
 
 
 def _validation_command(wheel_basename: str) -> str:
-    validation_py = (
-        "import os, subprocess, tempfile; "
-        "os.chdir(tempfile.mkdtemp(prefix='svv-wheel-validate-')); "
-        "from svv.utils.remeshing.mmg import get_mmg_exe; "
-        "from svv.utils.solvers.solver_0d import get_solver_0d_exe; "
-        "from svv.utils.meshing.tetgen import get_packaged_tetgen_cli_path; "
-        "exe = get_mmg_exe('mmgs'); "
-        "print('MMG selected:', exe); "
-        "proc = subprocess.run([str(exe), '-h'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False); "
-        "print('mmgs -h exit:', proc.returncode); "
-        "solver_0d = get_solver_0d_exe(); "
-        "print('0D solver selected:', solver_0d); "
-        "proc = subprocess.run([str(solver_0d), '-h'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False); "
-        "print('svzerodsolver -h exit:', proc.returncode); "
-        "tetgen = get_packaged_tetgen_cli_path(); "
-        "assert tetgen is not None, 'Packaged TetGen executable is missing'; "
-        "print('TetGen selected:', tetgen); "
-        "subprocess.run([tetgen, '-h'], check=True, timeout=10)"
-    )
     return (
         "set -eu; "
         f"{_python_selector()}; "
         '"$PYTHON_BIN" -m pip install -U pip; '
         f'"$PYTHON_BIN" -m pip install --no-deps /dist/{shlex.quote(wheel_basename)}; '
-        f'"$PYTHON_BIN" -I -c {shlex.quote(validation_py)}'
+        '"$PYTHON_BIN" -I /validate_installed_tools.py'
     )
 
 
@@ -122,6 +103,7 @@ def main() -> int:
 
     arch, image = _container_image(wheel_path.name)
     docker_platform = _docker_platform(arch)
+    validator = Path(__file__).resolve().with_name("validate_installed_tools.py")
 
     print(f"Validating Linux wheel: {wheel_path.name}", flush=True)
     print(f"  arch: {arch}", flush=True)
@@ -135,7 +117,9 @@ def main() -> int:
         "--platform",
         docker_platform,
         "-v",
-        f"{wheel_path.parent}:/dist",
+        f"{wheel_path.parent}:/dist:ro",
+        "-v",
+        f"{validator}:/validate_installed_tools.py:ro",
         image,
         "sh",
         "-lc",

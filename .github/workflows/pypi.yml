@@ -179,21 +179,7 @@ jobs:
             source .venv/bin/activate
           fi
           python -m pip install --no-deps dist/svv-*.whl
-          python -I - <<'PY'
-          import subprocess
-          from svv.utils.remeshing.mmg import get_mmg_exe
-          from svv.utils.solvers.solver_0d import get_solver_0d_exe
-          from svv.utils.meshing.tetgen import get_packaged_tetgen_cli_path
-
-          # Both tools can return a nonzero status for help.
-          for exe in (get_mmg_exe("mmgs"), get_solver_0d_exe()):
-              print("Checking", exe)
-              subprocess.run([str(exe), "-h"], timeout=10, capture_output=True)
-          tetgen = get_packaged_tetgen_cli_path()
-          if tetgen is None:
-              raise RuntimeError("Packaged TetGen executable is missing")
-          subprocess.run([tetgen, "-h"], check=True, timeout=10)
-          PY
+          python -I .github/scripts/validate_installed_tools.py
 
       - name: Set up Python 3.9 for release smoke test (macOS)
         if: matrix.package == 'svv' && runner.os == 'macOS'

@@ -144,3 +144,17 @@ def test_new_run_requires_unused_version_for_both_projects(monkeypatch, occupied
 def test_invalid_index_response_is_not_an_available_version(monkeypatch, response):
     monkeypatch.setattr(release.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(response))
     assert release.main(["check-version", "--index", "pypi", "--version", VERSION]) == 1
+
+
+def test_installed_wheel_cannot_use_a_system_executable(tmp_path):
+    from validate_installed_tools import bundled_tool
+
+    root = tmp_path / "svv"
+    root.mkdir()
+    external = tmp_path / "tool"
+    external.touch()
+    bundled = root / "tool"
+    with pytest.raises(FileNotFoundError, match="Missing packaged"):
+        bundled_tool(root, "tool", [external, bundled])
+    bundled.touch()
+    assert bundled_tool(root, "tool", [external, bundled]) == bundled
