@@ -78,8 +78,20 @@ def boolean(pyvista_object_1, pyvista_object_2, operation='union', fix_mesh=True
         else:
             raise ValueError("Unsupported boolean operation.")
 
-    if not result.is_manifold and fix_mesh:
+    if fix_mesh and not result.is_manifold:
+        if operation == 'union':
+            return _repair_union_surface(result)
         fix = pymeshfix.MeshFix(result)
         fix.repair(verbose=False)
         result = fix.mesh
     return result
+
+
+def _repair_union_surface(surface):
+    """Join coincident seam vertices so MeshFix sees connected branches."""
+    surface = surface.clean(tolerance=0.0, absolute=True)
+    if surface.is_manifold:
+        return surface
+    fix = pymeshfix.MeshFix(surface)
+    fix.repair(verbose=False, remove_smallest_components=False)
+    return fix.mesh

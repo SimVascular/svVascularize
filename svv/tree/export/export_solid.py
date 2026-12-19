@@ -12,7 +12,7 @@ from svv.utils.remeshing.remesh import (
     remesh_surface,
     write_medit_sol,
 )
-from svv.domain.routines.boolean import boolean
+from svv.domain.routines.boolean import _repair_union_surface, boolean
 
 
 def find_unionable_pairs(lines, tubes, method='centerline', bbox_pad_factor=0.1, eps_factor=0.05):
@@ -712,10 +712,8 @@ def _prepare_watertight_union_surface(surface, *, step, total_steps):
         before_points = prepared.n_points
         before_triangles = prepared.n_cells
         try:
-            fix = pymeshfix.MeshFix(prepared)
-            fix.repair(verbose=False)
             prepared, _, repair_diagnostics = _prepare_surface_for_mmgs(
-                fix.mesh, verbosity=1
+                _repair_union_surface(prepared), verbosity=1
             )
         except Exception as exc:
             raise RuntimeError(
@@ -780,6 +778,16 @@ def _union_and_remesh_tube(left, right, *, hsize, step, total_steps, tube_index)
     return model
 
 
+def _check_tube_tips(surface, lines):
+    """Each terminal cap must lie within one local radius of its centerline tip."""
+    tips = numpy.array([line.points[-1] for line in lines])
+    radii = numpy.array([line['radius'][-1] for line in lines]).reshape(-1)
+    _, nearest = surface.find_closest_cell(tips, return_closest_point=True)
+    missing = numpy.flatnonzero(numpy.linalg.norm(tips - nearest, axis=1) > radii)
+    if missing.size:
+        raise RuntimeError(f"Tube union lost vessel tips at tube indices {missing.tolist()}.")
+
+
 def union_tubes(tubes, lines, cap_resolution=40):
     """
     This function performs iterative boolean union operations on a list of Pyvista polydata surface
@@ -818,6 +826,7 @@ def union_tubes(tubes, lines, cap_resolution=40):
                 total_steps=total_steps,
                 tube_index=i,
             )
+    _check_tube_tips(model, lines)
     model.cell_data['hsize'] = numpy.zeros(model.n_cells, dtype=float)
     model.cell_data['hsize'][0] = hsize
     return model
@@ -854,13 +863,14 @@ def build_watertight_solid(tree, cap_resolution=40):
     if not numpy.all(keep):
         print("Repairing poor quality elements in the mesh.")
         fix = pymeshfix.MeshFix(model)
-        fix.repair(verbose=True)
+        fix.repair(verbose=True, remove_smallest_components=False)
         model, _ = _prepare_watertight_union_surface(
             fix.mesh,
             step=max(len(tubes) - 1, 1),
             total_steps=max(len(tubes) - 1, 1),
         )
         model = model.compute_normals(auto_orient_normals=True)
+        _check_tube_tips(model, lines)
     manifold, open_edges = _surface_topology(model)
     if not manifold or open_edges != 0:
         raise RuntimeError(
@@ -1057,9 +1067,7 @@ def union_tubes_balanced(tubes, lines, cap_resolution=40, method='centerline', e
     #if hsize is not None and hsize > 0:
     #    model = remesh_surface(model, hsiz=hsize, verbosity=0)
     model = model.compute_normals(auto_orient_normals=True)
-    #fix = pymeshfix.MeshFix(model)
-    #fix.repair()
-    #model = fix.mesh
+    _check_tube_tips(model, lines)
     if hsize is not None:
         model.cell_data['hsize'] = _np.zeros(model.n_cells, dtype=float)
         model.cell_data['hsize'][0] = hsize
