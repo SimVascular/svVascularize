@@ -30,53 +30,42 @@ def convert_to_pyvista(trimesh_object):
     return pyvista.PolyData(vertices, faces.flatten())
 
 
-def boolean(pyvista_object_1, pyvista_object_2, operation='union', fix_mesh=True, engine='manifold'):
+def boolean(pyvista_object_1, pyvista_object_2, operation='union', fix_mesh=True, engine='manifold',
+            *, allow_vtk=True):
     """
     Perform a boolean operation between two
     PyVista triangle surface meshes.
     :param pyvista_object_1:
     :param pyvista_object_2:
     :param operation:
+    :param allow_vtk: Allow PyVista operations when no Trimesh backend is available.
     :return:
     """
-    trimesh_object_1 = convert_to_trimesh(pyvista_object_1)
-    trimesh_object_2 = convert_to_trimesh(pyvista_object_2)
+    if operation not in ('union', 'intersection', 'difference'):
+        raise ValueError("Unsupported boolean operation.")
 
-    def _apply(op, eng):
-        if op == 'union':
-            return trimesh_object_1.union(trimesh_object_2, engine=eng)
-        elif op == 'intersection':
-            return trimesh_object_1.intersection(trimesh_object_2, engine=eng)
-        elif op == 'difference':
-            return trimesh_object_1.difference(trimesh_object_2, engine=eng)
-        else:
-            raise ValueError("Unsupported boolean operation.")
-
-    result_tm = None
-    try:
+    # Use Trimesh's default if it cannot list installed engines.
+    engines = getattr(trimesh.boolean, 'engines_available', {None})
+    if engines:
+        backend = engine if engine in engines else None
+        left = convert_to_trimesh(pyvista_object_1)
+        right = convert_to_trimesh(pyvista_object_2)
         try:
-            result_tm = _apply(operation, engine)
-        except KeyError:
-            # If the requested engine (e.g., 'manifold') is not registered
-            # in trimesh.boolean._engines, fall back to trimesh's default
-            # engine selection by omitting the explicit engine argument.
-            result_tm = _apply(operation, eng=None)
-    except Exception:
-        result_tm = None
-
-    if result_tm is not None:
+            result_tm = getattr(left, operation)(right, engine=backend)
+        except Exception as exc:
+            raise RuntimeError(f"Trimesh {operation} ({backend or 'default'}): {exc}") from exc
         result = convert_to_pyvista(result_tm)
     else:
         # Fallback to PyVista/VTK boolean operations when no trimesh
         # boolean backend is available on the current platform.
+        if not allow_vtk:
+            raise RuntimeError("A Trimesh backend is required. Run `pip install manifold3d`.")
         if operation == 'union':
             result = pyvista_object_1.boolean_union(pyvista_object_2)
         elif operation == 'intersection':
             result = pyvista_object_1.boolean_intersection(pyvista_object_2)
-        elif operation == 'difference':
-            result = pyvista_object_1.boolean_difference(pyvista_object_2)
         else:
-            raise ValueError("Unsupported boolean operation.")
+            result = pyvista_object_1.boolean_difference(pyvista_object_2)
 
     if not result.is_manifold and fix_mesh:
         fix = pymeshfix.MeshFix(result)
