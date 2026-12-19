@@ -999,6 +999,7 @@ def union_tubes_balanced(tubes, lines, cap_resolution=40, method='centerline', e
     pbar = tqdm(total=total_merges, desc='Union tubes ', unit='union', leave=False)
 
     # Iteratively union smallest available pairs until components are reduced
+    step = 0
     while heap:
         _, a0, b0 = heapq.heappop(heap)
         ra, rb = find(a0), find(b0)
@@ -1015,6 +1016,13 @@ def union_tubes_balanced(tubes, lines, cap_resolution=40, method='centerline', e
                                  fix_mesh=True, engine=engine, allow_vtk=False)
             else:
                 raise e
+        step += 1
+        if merged.n_points == 0 or merged.GetNumberOfPolys() == 0:
+            pbar.close()
+            raise RuntimeError(
+                f"Tube union step {step}/{total_merges} (tube indices {ra}, {rb}) "
+                "returned an empty surface."
+            )
         r = union(ra, rb)
         comp_mesh[r] = merged
         comp_size[r] = int(merged.n_cells)
