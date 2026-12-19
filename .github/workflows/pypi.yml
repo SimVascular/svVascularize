@@ -274,9 +274,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin \
-            "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-          remote_sha=$(git rev-parse "refs/remotes/origin/${DEFAULT_BRANCH}")
+          remote_sha=$(git ls-remote --exit-code origin "refs/heads/$DEFAULT_BRANCH" | cut -f1)
           if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
             echo "::error title=Release source changed::${DEFAULT_BRANCH} advanced from ${GITHUB_SHA} to ${remote_sha} while artifacts were building. Run the workflow again."
             exit 1
@@ -336,9 +334,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin \
-            "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-          remote_sha=$(git rev-parse "refs/remotes/origin/${DEFAULT_BRANCH}")
+          remote_sha=$(git ls-remote --exit-code origin "refs/heads/$DEFAULT_BRANCH" | cut -f1)
           if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
             echo "::error title=Version commit blocked::${DEFAULT_BRANCH} changed after the upload completed. The published files are intact; reconcile ${DEFAULT_BRANCH} with version ${RELEASE_VERSION} before starting another release."
             exit 1
