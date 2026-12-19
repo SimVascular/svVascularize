@@ -20,6 +20,7 @@ from pathlib import Path
 
 VERSION_FILE_DEFAULT = Path("svv/__init__.py")
 SUPPORTED_PROJECTS = {"svv", "svv-accelerated"}
+INDEX_HOSTS = {"pypi": "pypi.org", "testpypi": "test.pypi.org"}
 # Several compatible deployment targets can appear on one wheel. Each wheel
 # still fills exactly one platform slot in the release matrix.
 PLATFORM_TAGS = {
@@ -266,10 +267,10 @@ def inspect_artifacts(dist_dir: Path, expected_version: str) -> list[Artifact]:
     return artifacts
 
 
-def _fetch_pypi_files(project: str, version: str) -> set[str]:
+def _fetch_pypi_files(index: str, project: str, version: str) -> set[str]:
     encoded_project = urllib.parse.quote(project, safe="")
     encoded_version = urllib.parse.quote(version, safe="")
-    url = f"https://pypi.org/pypi/{encoded_project}/{encoded_version}/json"
+    url = f"https://{INDEX_HOSTS[index]}/pypi/{encoded_project}/{encoded_version}/json"
     request = urllib.request.Request(
         url, headers={"User-Agent": "svv-release-workflow"}
     )
@@ -280,11 +281,11 @@ def _fetch_pypi_files(project: str, version: str) -> set[str]:
         if exc.code == 404:
             return set()
         raise ReleaseVersionError(
-            f"PyPI returned HTTP {exc.code} for {project} {version}"
+            f"{index} returned HTTP {exc.code} for {project} {version}"
         ) from exc
-    except urllib.error.URLError as exc:
+    except (urllib.error.URLError, TimeoutError) as exc:
         raise ReleaseVersionError(
-            f"Unable to query PyPI for {project} {version}: {exc.reason}"
+            f"Unable to query {index} for {project} {version}: {exc}"
         ) from exc
     return {item["filename"] for item in payload.get("urls", []) if "filename" in item}
 
@@ -293,6 +294,7 @@ def verify_pypi(
     dist_dir: Path,
     expected_version: str,
     *,
+    index: str = "pypi",
     attempts: int = 12,
     delay: float = 5.0,
 ) -> None:
@@ -308,7 +310,7 @@ def verify_pypi(
         problems: list[str] = []
         for project in sorted(expected):
             try:
-                published = _fetch_pypi_files(project, expected_version)
+                published = _fetch_pypi_files(index, project, expected_version)
             except ReleaseVersionError as exc:
                 problems.append(str(exc))
                 continue
@@ -320,14 +322,14 @@ def verify_pypi(
         last_details = "; ".join(problems)
         if attempt < attempts:
             print(
-                f"PyPI verification attempt {attempt}/{attempts} incomplete: "
+                f"{index} verification attempt {attempt}/{attempts} incomplete: "
                 f"{last_details}",
                 flush=True,
             )
             time.sleep(delay)
 
     raise ReleaseVersionError(
-        f"PyPI does not contain every expected {expected_version} artifact after "
+        f"{index} does not contain every expected {expected_version} artifact after "
         f"{attempts} attempts: {last_details}"
     )
 
@@ -357,8 +359,9 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_dist.add_argument("--version", required=True)
 
     verify_index = subparsers.add_parser(
-        "verify-pypi", help="Confirm that every built artifact is available from PyPI"
+        "verify-pypi", help="Confirm that both packages are available on the selected index"
     )
+    verify_index.add_argument("--index", choices=tuple(INDEX_HOSTS), default="pypi")
     verify_index.add_argument("--dist", type=Path, default=Path("dist"))
     verify_index.add_argument("--version", required=True)
     verify_index.add_argument("--attempts", type=int, default=12)
@@ -387,10 +390,11 @@ def main(argv: list[str] | None = None) -> int:
             verify_pypi(
                 args.dist,
                 args.version,
+                index=args.index,
                 attempts=args.attempts,
                 delay=args.delay,
             )
-            print(f"Verified all {args.version} release artifacts on PyPI")
+            print(f"Verified all {args.version} release artifacts on {args.index}")
         else:  # pragma: no cover - argparse restricts command values
             raise ReleaseVersionError(f"Unsupported command: {args.command}")
     except (OSError, ReleaseVersionError, tarfile.TarError, zipfile.BadZipFile) as exc:

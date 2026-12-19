@@ -1,6 +1,7 @@
 """Exercise the release checks with small, synthetic distributions."""
 
 import io
+import json
 import sys
 import tarfile
 import zipfile
@@ -91,3 +92,37 @@ def test_unrelated_artifact_is_rejected(dist):
     (dist / "debug.log").touch()
     with pytest.raises(release.ReleaseVersionError, match="Unexpected release artifact"):
         release.inspect_artifacts(dist, VERSION)
+
+
+@pytest.mark.parametrize("index, host", [("testpypi", "test.pypi.org"), ("pypi", "pypi.org")])
+def test_verify_both_projects_on_selected_index(dist, monkeypatch, index, host):
+    requests = []
+
+    def fake_index(request, timeout):
+        requests.append(request.full_url)
+        pattern = "svv_accelerated-*" if "/svv-accelerated/" in request.full_url else "svv-*"
+        data = {"urls": [{"filename": path.name} for path in dist.glob(pattern)]}
+        return io.BytesIO(json.dumps(data).encode())
+
+    monkeypatch.setattr(release.urllib.request, "urlopen", fake_index)
+    args = ["verify-pypi", "--index", index, "--dist", str(dist), "--version", VERSION]
+    assert release.main([*args, "--attempts", "1"]) == 0
+    assert requests == [
+        f"https://{host}/pypi/svv/{VERSION}/json",
+        f"https://{host}/pypi/svv-accelerated/{VERSION}/json",
+    ]
+
+
+def test_index_missing_accelerator_is_not_success(dist, monkeypatch):
+    def partial(index, project, version):
+        return {p.name for p in dist.glob("svv-*")} if project == "svv" else set()
+
+    monkeypatch.setattr(release, "_fetch_pypi_files", partial)
+    with pytest.raises(release.ReleaseVersionError, match="svv-accelerated missing"):
+        release.verify_pypi(dist, VERSION, index="testpypi", attempts=1)
+
+
+def test_build_only_is_not_an_index():
+    with pytest.raises(SystemExit) as exit_info:
+        release.main(["verify-pypi", "--index", "build-only", "--version", VERSION])
+    assert exit_info.value.code == 2
