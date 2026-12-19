@@ -747,9 +747,9 @@ def _union_and_remesh_tube(left, right, *, hsize, step, total_steps, tube_index)
     """Perform one diagnosed, watertight boolean-union and remeshing step."""
     context = f"Tube union step {step}/{total_steps} (adding tube index {tube_index})"
     try:
-        model = boolean(left, right, operation='union', fix_mesh=False)
+        model = boolean(left, right, operation='union', fix_mesh=False, allow_vtk=False)
     except Exception as exc:
-        raise RuntimeError(f"{context} failed during the boolean operation.") from exc
+        raise RuntimeError(f"{context} failed during the boolean operation: {exc}") from exc
 
     model, preparation = _prepare_watertight_union_surface(
         model, step=step, total_steps=total_steps
@@ -1006,11 +1006,13 @@ def union_tubes_balanced(tubes, lines, cap_resolution=40, method='centerline', e
             continue  # stale
         # Perform boolean union between current component meshes
         try:
-            merged = boolean(comp_mesh[ra], comp_mesh[rb], operation='union', fix_mesh=fix_mesh, engine=engine)
+            merged = boolean(comp_mesh[ra], comp_mesh[rb], operation='union',
+                             fix_mesh=fix_mesh, engine=engine, allow_vtk=False)
         except Exception as e:
             # If an error occurs, try with fix_mesh=True as a fallback
             if not fix_mesh:
-                merged = boolean(comp_mesh[ra], comp_mesh[rb], operation='union', fix_mesh=True, engine=engine)
+                merged = boolean(comp_mesh[ra], comp_mesh[rb], operation='union',
+                                 fix_mesh=True, engine=engine, allow_vtk=False)
             else:
                 raise e
         r = union(ra, rb)
