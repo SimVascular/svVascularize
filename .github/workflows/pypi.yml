@@ -1,83 +1,96 @@
-name: Build & Publish to PyPI
+name: Build and publish Python packages
 
 on:
   workflow_dispatch:
     inputs:
-      publish:
-        description: "Upload built packages to PyPI?"
-        required: true
-        default: true
-        type: boolean
-      version_bump:
-        description: "Version increment to use when publishing"
-        required: true
-        default: "patch"
+      destination:
+        description: "Upload destination"
         type: choice
-        options:
-          - "patch"
-          - "minor"
-          - "major"
-
-concurrency:
-  group: pypi-release-${{ inputs.publish && 'production' || github.run_id }}
-  cancel-in-progress: false
+        required: true
+        default: testpypi
+        options: [build-only, testpypi, pypi]
+      version_bump:
+        description: "Version increment for uploads"
+        type: choice
+        required: true
+        default: patch
+        options: [patch, minor, major]
+  pull_request:
+    paths:
+      - .github/workflows/pypi.yml
+      - .github/scripts/**
+      - test/test_release_*.py
+      - setup.py
+      - pyproject.toml
+      - MANIFEST.in
+      - requirements.txt
+      - svv/__init__.py
 
 permissions:
   contents: read
+
+concurrency:
+  # Serialize version selection through release recording for each index.
+  group: package-release-${{ github.event_name == 'workflow_dispatch' && inputs.destination != 'build-only' && inputs.destination || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   prepare_release:
     runs-on: ubuntu-latest
     outputs:
-      current_version: ${{ steps.version.outputs.current_version }}
-      release_version: ${{ steps.version.outputs.release_version }}
-      source_sha: ${{ steps.version.outputs.source_sha }}
+      destination: ${{ steps.plan.outputs.destination }}
+      current_version: ${{ steps.plan.outputs.current_version }}
+      release_version: ${{ steps.plan.outputs.release_version }}
+      source_sha: ${{ github.sha }}
     steps:
-      - name: Require the default branch for publishing
-        if: ${{ inputs.publish && github.ref_name != github.event.repository.default_branch }}
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          echo "::error title=Invalid release branch::PyPI releases must run from ${DEFAULT_BRANCH}."
-          exit 1
-
-      - name: Check out release source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.publish && github.event.repository.default_branch || github.sha }}
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Determine build version
-        id: version
+      - name: Select destination and version
+        id: plan
         shell: bash
         env:
-          PUBLISH: ${{ inputs.publish }}
+          DESTINATION: ${{ inputs.destination }}
           VERSION_BUMP: ${{ inputs.version_bump }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          current_version=$(python .github/scripts/release_version.py current)
-          release_version=$current_version
-          if [[ "$PUBLISH" == "true" ]]; then
-            release_version=$(python .github/scripts/release_version.py next --bump "$VERSION_BUMP")
+          current=$(python .github/scripts/release_version.py current)
+          version=$current
+          if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
+            DESTINATION=build-only
           fi
-          source_sha=$(git rev-parse HEAD)
+          case "$DESTINATION" in
+            build-only) ;;
+            testpypi|pypi)
+              if [[ "$GITHUB_REPOSITORY" != "SimVascular/svVascularize" || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+                echo "::error::Upload from the default branch of SimVascular/svVascularize."
+                exit 1
+              fi
+              version=$(python .github/scripts/release_version.py next --bump "$VERSION_BUMP")
+              ;;
+            *) echo "::error::Unknown destination."; exit 1 ;;
+          esac
           {
-            echo "current_version=$current_version"
-            echo "release_version=$release_version"
-            echo "source_sha=$source_sha"
+            echo "destination=$DESTINATION"
+            echo "current_version=$current"
+            echo "release_version=$version"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "### Package build"
-            echo "- Source commit: \`$source_sha\`"
-            echo "- Source version: \`$current_version\`"
-            echo "- Build version: \`$release_version\`"
-            echo "- Publish: \`$PUBLISH\`"
+            echo "### $DESTINATION ($GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT)"
+            echo "- Source commit: $GITHUB_SHA"
+            echo "- Package version: $current → $version"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test release controls and artifact validation
+        run: |
+          python -m pip install pytest PyYAML
+          python -m pytest -q test/test_release_version.py test/test_release_workflow.py
 
   build_wheels:
     needs: prepare_release
@@ -265,7 +278,11 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: inputs.publish
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (needs.prepare_release.outputs.destination == 'testpypi' || needs.prepare_release.outputs.destination == 'pypi')
+    env:
+      DESTINATION: ${{ needs.prepare_release.outputs.destination }}
     needs: [prepare_release, validate]
     runs-on: ubuntu-latest
     steps:
@@ -283,21 +300,6 @@ jobs:
       - name: Install Twine
         run: python -m pip install twine
 
-      - name: Validate PyPI credentials
-        env:
-          PYPI_PASSWORD_SVV: ${{ secrets.PYPI_PASSWORD_SVV }}
-          PYPI_PASSWORD_ACCEL: ${{ secrets.PYPI_PASSWORD_ACCEL }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$PYPI_PASSWORD_SVV" ]]; then
-            echo "::error title=Missing secret::The repository secret 'PYPI_PASSWORD_SVV' is not configured."
-            exit 1
-          fi
-          if [[ -z "$PYPI_PASSWORD_ACCEL" ]]; then
-            echo "::error title=Missing secret::The repository secret 'PYPI_PASSWORD_ACCEL' is not configured."
-            exit 1
-          fi
-
       - name: Confirm release source is current
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -312,62 +314,36 @@ jobs:
             exit 1
           fi
 
-      - name: Upload base package (svv) to PyPI
-        run: |
-          set -euo pipefail
-          mapfile -t files < <(
-            find dist -maxdepth 1 -type f \
-              \( -name 'svv-*.whl' -o -name 'svv-*.tar.gz' \) \
-              ! -name 'svv-accelerated-*' \
-              ! -name 'svv_accelerated-*' \
-              -print | sort
-          )
-          if (( ${#files[@]} == 0 )); then
-            echo "::error title=Missing artifacts::No base svv artifacts were found."
-            exit 1
-          fi
-          python -m twine upload \
-            --non-interactive \
-            --skip-existing \
-            --verbose \
-            --repository pypi \
-            "${files[@]}"
+      - name: Upload both distributions
+        id: upload
+        shell: bash
         env:
           TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD_SVV }}
-
-      - name: Upload accelerated wheels (svv-accelerated) to PyPI
+          SVV_TOKEN: ${{ secrets[env.DESTINATION == 'pypi' && 'PYPI_PASSWORD_SVV' || 'TEST_PYPI_PASSWORD_SVV'] }}
+          ACCEL_TOKEN: ${{ secrets[env.DESTINATION == 'pypi' && 'PYPI_PASSWORD_ACCEL' || 'TEST_PYPI_PASSWORD_ACCEL'] }}
         run: |
           set -euo pipefail
-          mapfile -t files < <(
-            find dist -maxdepth 1 -type f \
-              \( -name 'svv_accelerated-*.whl' -o -name 'svv-accelerated-*.whl' \) \
-              -print | sort
-          )
-          if (( ${#files[@]} == 0 )); then
-            echo "::error title=Missing artifacts::No svv-accelerated artifacts were found."
+          if [[ -z "$SVV_TOKEN" || -z "$ACCEL_TOKEN" ]]; then
+            echo "::error::Both project tokens must be configured for $DESTINATION."
             exit 1
           fi
-          python -m twine upload \
-            --non-interactive \
-            --skip-existing \
-            --verbose \
-            --repository pypi \
-            "${files[@]}"
-        env:
-          TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD_ACCEL }}
+          # Publish the exact-version dependency before making svv[accel] available.
+          TWINE_PASSWORD="$ACCEL_TOKEN" python -m twine upload --non-interactive --skip-existing \
+            --repository "$DESTINATION" dist/svv_accelerated-*.whl
+          TWINE_PASSWORD="$SVV_TOKEN" python -m twine upload --non-interactive --skip-existing \
+            --repository "$DESTINATION" dist/svv-*.whl dist/svv-*.tar.gz
 
       - name: Verify published artifacts
         env:
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
         run: >-
           python .github/scripts/release_version.py verify-pypi
+          --index "$DESTINATION"
           --dist dist
           --version "$RELEASE_VERSION"
 
   github_release:
-    if: inputs.publish
+    if: github.event_name == 'workflow_dispatch' && needs.prepare_release.outputs.destination == 'pypi'
     needs: [prepare_release, publish]
     runs-on: ubuntu-latest
     permissions:
