@@ -121,13 +121,18 @@ def test_unsafe_dispatch_stops_before_build(workflow, tmp_path, inputs):
 
 @pytest.mark.parametrize("destination", ["pypi", "testpypi"])
 @pytest.mark.parametrize("missing", [None, "SVV_TOKEN", "ACCEL_TOKEN"])
-def test_upload_routes_each_project_to_its_own_token(workflow, tmp_path, destination, missing):
+@pytest.mark.parametrize("attempt, validated", [("1", "1"), ("2", "1"), ("2", "2")])
+def test_upload_routes_each_project_to_its_own_token(
+    workflow, tmp_path, destination, missing, attempt, validated
+):
     (tmp_path / "dist").mkdir()
     for name in ("svv-1.whl", "svv-1.tar.gz", "svv_accelerated-1.whl"):
         (tmp_path / "dist" / name).touch()
     # Empty PATH ensures that no external uploader can run, even if the command changes.
     stub = 'python() { echo "$TWINE_PASSWORD $*" >> calls; }\n'
     env = {"PATH": "", "SVV_TOKEN": "base", "ACCEL_TOKEN": "accel", "DESTINATION": destination}
+    env["GITHUB_RUN_ATTEMPT"] = attempt
+    env["VALIDATED_ATTEMPT"] = validated
     if missing:
         env[missing] = ""
     result = subprocess.run(
@@ -142,7 +147,9 @@ def test_upload_routes_each_project_to_its_own_token(workflow, tmp_path, destina
         assert not calls.exists()
     else:
         assert result.returncode == 0
-        command = f"-m twine upload --non-interactive --skip-existing --repository {destination}"
+        command = f"-m twine upload --non-interactive --repository {destination}"
+        if attempt != validated:
+            command += " --skip-existing"
         assert calls.read_text().splitlines() == [
             f"accel {command} dist/svv_accelerated-1.whl",
             f"base {command} dist/svv-1.whl dist/svv-1.tar.gz",

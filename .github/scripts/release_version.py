@@ -283,11 +283,16 @@ def _fetch_pypi_files(index: str, project: str, version: str) -> set[str]:
         raise ReleaseVersionError(
             f"{index} returned HTTP {exc.code} for {project} {version}"
         ) from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise ReleaseVersionError(
             f"Unable to query {index} for {project} {version}: {exc}"
         ) from exc
-    return {item["filename"] for item in payload.get("urls", []) if "filename" in item}
+    files = payload.get("urls") if isinstance(payload, dict) else None
+    if not isinstance(files, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("filename"), str) for item in files
+    ):
+        raise ReleaseVersionError(f"Invalid distribution list for {project} {version} on {index}")
+    return {item["filename"] for item in files}
 
 
 def verify_pypi(
@@ -352,6 +357,12 @@ def _build_parser() -> argparse.ArgumentParser:
     set_version.add_argument("--version", required=True)
     set_version.add_argument("--expected-current")
 
+    check_version = subparsers.add_parser(
+        "check-version", help="Reject a fresh build of a version already on the selected index"
+    )
+    check_version.add_argument("--index", choices=tuple(INDEX_HOSTS), required=True)
+    check_version.add_argument("--version", required=True)
+
     verify_dist = subparsers.add_parser(
         "verify-dist", help="Validate built artifact names and embedded versions"
     )
@@ -383,6 +394,14 @@ def main(argv: list[str] | None = None) -> int:
                 expected_current=args.expected_current,
             )
             print(args.version)
+        elif args.command == "check-version":
+            _version_match(args.version)
+            for project in sorted(SUPPORTED_PROJECTS):
+                if _fetch_pypi_files(args.index, project, args.version):
+                    raise ReleaseVersionError(
+                        f"{project} {args.version} already has files on {args.index}. "
+                        "For an interrupted release, retry the original run's failed jobs."
+                    )
         elif args.command == "verify-dist":
             artifacts = inspect_artifacts(args.dist, args.version)
             print(f"Validated {len(artifacts)} release artifacts for {args.version}")

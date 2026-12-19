@@ -126,3 +126,21 @@ def test_build_only_is_not_an_index():
     with pytest.raises(SystemExit) as exit_info:
         release.main(["verify-pypi", "--index", "build-only", "--version", VERSION])
     assert exit_info.value.code == 2
+
+
+@pytest.mark.parametrize("occupied", [None, "svv", "svv-accelerated"])
+def test_new_run_requires_unused_version_for_both_projects(monkeypatch, occupied):
+    def fetch(index, project, version):
+        assert index == "testpypi"
+        assert version == VERSION
+        return {"existing.whl"} if project == occupied else set()
+
+    monkeypatch.setattr(release, "_fetch_pypi_files", fetch)
+    status = release.main(["check-version", "--index", "testpypi", "--version", VERSION])
+    assert status == (0 if occupied is None else 1)
+
+
+@pytest.mark.parametrize("response", [b"not JSON", b"{}", b'{"urls": [{}]}'])
+def test_invalid_index_response_is_not_an_available_version(monkeypatch, response):
+    monkeypatch.setattr(release.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(response))
+    assert release.main(["check-version", "--index", "pypi", "--version", VERSION]) == 1
