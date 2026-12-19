@@ -37,7 +37,7 @@ VERSION_ASSIGNMENT = re.compile(
     r"(?P=quote)(?P<trailing>[ \t]*)(?:\r)?$",
     re.MULTILINE,
 )
-RELEASE_VERSION = re.compile(r"^(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)$")
+RELEASE_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 
 class ReleaseVersionError(RuntimeError):
@@ -60,23 +60,22 @@ def _version_match(version: str) -> re.Match[str]:
     return match
 
 
-def read_version(path: Path = VERSION_FILE_DEFAULT) -> str:
-    text = path.read_text(encoding="utf-8")
+def _version_assignment(text: str, source: str | Path) -> re.Match[str]:
     matches = list(VERSION_ASSIGNMENT.finditer(text))
     if len(matches) != 1:
         raise ReleaseVersionError(
-            f"Expected exactly one __version__ assignment in {path}, found {len(matches)}"
+            f"Expected exactly one __version__ assignment in {source}, found {len(matches)}"
         )
-    version = matches[0].group("version")
-    _version_match(version)
-    return version
+    _version_match(matches[0].group("version"))
+    return matches[0]
+
+
+def read_version(path: Path = VERSION_FILE_DEFAULT) -> str:
+    return _version_assignment(path.read_text(encoding="utf-8"), path).group("version")
 
 
 def bump_version(version: str, part: str) -> str:
-    match = _version_match(version)
-    major = int(match.group("major"))
-    minor = int(match.group("minor"))
-    patch = int(match.group("patch"))
+    major, minor, patch = map(int, _version_match(version).groups())
 
     if part == "major":
         return f"{major + 1}.0.0"
@@ -95,15 +94,8 @@ def write_version(
 ) -> None:
     _version_match(version)
     text = path.read_text(encoding="utf-8")
-    matches = list(VERSION_ASSIGNMENT.finditer(text))
-    if len(matches) != 1:
-        raise ReleaseVersionError(
-            f"Expected exactly one __version__ assignment in {path}, found {len(matches)}"
-        )
-
-    match = matches[0]
+    match = _version_assignment(text, path)
     current = match.group("version")
-    _version_match(current)
     if expected_current is not None and current != expected_current:
         raise ReleaseVersionError(
             f"Expected {path} to contain version {expected_current}, found {current}"
@@ -126,17 +118,16 @@ def _parse_metadata(payload: bytes, source: str) -> tuple[str, str]:
     return _canonical_project_name(name), version
 
 
-def _runtime_version(payload: bytes, source: str) -> str:
+def _check_runtime_version(payload: bytes, source: str, version: str) -> None:
     try:
         text = payload.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ReleaseVersionError(f"Unable to decode {source} as UTF-8") from exc
-    matches = list(VERSION_ASSIGNMENT.finditer(text))
-    if len(matches) != 1:
+    runtime = _version_assignment(text, source).group("version")
+    if runtime != version:
         raise ReleaseVersionError(
-            f"Expected exactly one __version__ assignment in {source}, found {len(matches)}"
+            f"Runtime version {runtime} does not match metadata version {version} in {source}"
         )
-    return matches[0].group("version")
 
 
 def _inspect_wheel(path: Path) -> Artifact:
@@ -155,14 +146,7 @@ def _inspect_wheel(path: Path) -> Artifact:
             init_name = "svv/__init__.py"
             if init_name not in archive.namelist():
                 raise ReleaseVersionError(f"Missing {init_name} in {path.name}")
-            runtime_version = _runtime_version(
-                archive.read(init_name), f"{path.name}:{init_name}"
-            )
-            if runtime_version != version:
-                raise ReleaseVersionError(
-                    f"Runtime version {runtime_version} does not match metadata version "
-                    f"{version} in {path.name}"
-                )
+            _check_runtime_version(archive.read(init_name), f"{path.name}:{init_name}", version)
     return Artifact(path=path, project=project, version=version)
 
 
@@ -196,14 +180,7 @@ def _inspect_sdist(path: Path) -> Artifact:
                 raise ReleaseVersionError(
                     f"Unable to read {init_files[0].name} from {path.name}"
                 )
-            runtime_version = _runtime_version(
-                init_stream.read(), f"{path.name}:{init_files[0].name}"
-            )
-            if runtime_version != version:
-                raise ReleaseVersionError(
-                    f"Runtime version {runtime_version} does not match metadata version "
-                    f"{version} in {path.name}"
-                )
+            _check_runtime_version(init_stream.read(), f"{path.name}:{init_files[0].name}", version)
     return Artifact(path=path, project=project, version=version)
 
 
