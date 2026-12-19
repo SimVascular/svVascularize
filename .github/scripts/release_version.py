@@ -20,6 +20,17 @@ from pathlib import Path
 
 VERSION_FILE_DEFAULT = Path("svv/__init__.py")
 SUPPORTED_PROJECTS = {"svv", "svv-accelerated"}
+# Several compatible deployment targets can appear on one wheel. Each wheel
+# still fills exactly one platform slot in the release matrix.
+PLATFORM_TAGS = {
+    "win_amd64": r"win_amd64",
+    "macosx_universal2": r"macosx_\d+_\d+_universal2",
+    "manylinux_x86_64": r"manylinux(?:2014|_\d+_\d+)_x86_64",
+    "manylinux_aarch64": r"manylinux(?:2014|_\d+_\d+)_aarch64",
+    "musllinux_x86_64": r"musllinux_\d+_\d+_x86_64",
+    "musllinux_aarch64": r"musllinux_\d+_\d+_aarch64",
+}
+ACCELERATOR_TAGS = ("cp39", "cp310", "cp311", "cp312", "cp313")
 VERSION_ASSIGNMENT = re.compile(
     r"^(?P<prefix>__version__\s*=\s*)(?P<quote>['\"])(?P<version>[^'\"]+)"
     r"(?P=quote)(?P<trailing>[ \t]*)(?:\r)?$",
@@ -37,7 +48,6 @@ class Artifact:
     path: Path
     project: str
     version: str
-    kind: str
 
 
 def _version_match(version: str) -> re.Match[str]:
@@ -152,7 +162,7 @@ def _inspect_wheel(path: Path) -> Artifact:
                     f"Runtime version {runtime_version} does not match metadata version "
                     f"{version} in {path.name}"
                 )
-    return Artifact(path=path, project=project, version=version, kind="wheel")
+    return Artifact(path=path, project=project, version=version)
 
 
 def _inspect_sdist(path: Path) -> Artifact:
@@ -193,20 +203,47 @@ def _inspect_sdist(path: Path) -> Artifact:
                     f"Runtime version {runtime_version} does not match metadata version "
                     f"{version} in {path.name}"
                 )
-    return Artifact(path=path, project=project, version=version, kind="sdist")
+    return Artifact(path=path, project=project, version=version)
+
+
+def _wheel_target(artifact: Artifact) -> str:
+    filename = artifact.path.name
+    parts = filename.removesuffix(".whl").split("-")
+    if len(parts) != 5 or parts[:2] != [artifact.project.replace("-", "_"), artifact.version]:
+        raise ReleaseVersionError(f"Unexpected wheel filename for its metadata: {filename}")
+
+    python, abi, tags = parts[2:]
+    for platform, pattern in PLATFORM_TAGS.items():
+        if all(re.fullmatch(pattern, tag) for tag in tags.split(".")):
+            return f"{artifact.project}-{python}-{abi}-{platform}"
+    raise ReleaseVersionError(f"Unexpected platform tags in {filename}")
 
 
 def inspect_artifacts(dist_dir: Path, expected_version: str) -> list[Artifact]:
     _version_match(expected_version)
-    paths = sorted([*dist_dir.glob("*.whl"), *dist_dir.glob("*.tar.gz")])
+    paths = sorted(dist_dir.iterdir())
     if not paths:
         raise ReleaseVersionError(f"No wheel or source artifacts found in {dist_dir}")
 
+    required = {f"svv-{expected_version}.tar.gz"}
+    for platform in PLATFORM_TAGS:
+        required.add(f"svv-py3-none-{platform}")
+        for tag in ACCELERATOR_TAGS:
+            required.add(f"svv-accelerated-{tag}-{tag}-{platform}")
+
+    present: set[str] = set()
     artifacts: list[Artifact] = []
     for path in paths:
-        artifact = (
-            _inspect_wheel(path) if path.suffix == ".whl" else _inspect_sdist(path)
-        )
+        if path.name.endswith(".whl"):
+            artifact = _inspect_wheel(path)
+            target = _wheel_target(artifact)
+        elif path.name == f"svv-{expected_version}.tar.gz":
+            artifact = _inspect_sdist(path)
+            if artifact.project != "svv":
+                raise ReleaseVersionError(f"Unexpected source package in {path.name}")
+            target = path.name
+        else:
+            raise ReleaseVersionError(f"Unexpected release artifact: {path.name}")
         if artifact.project not in SUPPORTED_PROJECTS:
             raise ReleaseVersionError(
                 f"Unexpected project {artifact.project!r} in {artifact.path.name}"
@@ -216,18 +253,16 @@ def inspect_artifacts(dist_dir: Path, expected_version: str) -> list[Artifact]:
                 f"Expected version {expected_version}, found {artifact.version} in "
                 f"{artifact.path.name}"
             )
+        if target not in required:
+            raise ReleaseVersionError(f"Unexpected release target: {path.name}")
+        if target in present:
+            raise ReleaseVersionError(f"Duplicate release target: {target}")
+        present.add(target)
         artifacts.append(artifact)
 
-    required = {
-        ("svv", "wheel"),
-        ("svv", "sdist"),
-        ("svv-accelerated", "wheel"),
-    }
-    present = {(artifact.project, artifact.kind) for artifact in artifacts}
     missing = sorted(required - present)
     if missing:
-        formatted = ", ".join(f"{project} {kind}" for project, kind in missing)
-        raise ReleaseVersionError(f"Missing required release artifacts: {formatted}")
+        raise ReleaseVersionError(f"Missing required release artifacts: {', '.join(missing)}")
     return artifacts
 
 
