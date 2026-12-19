@@ -42,11 +42,13 @@ jobs:
       current_version: ${{ steps.plan.outputs.current_version }}
       release_version: ${{ steps.plan.outputs.release_version }}
     steps:
-      - uses: actions/checkout@v4
+      - &checkout-source
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - &setup-python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
@@ -117,18 +119,10 @@ jobs:
       CIBW_ARCHS_WINDOWS: "AMD64"
       CIBW_BUILD_VERBOSITY: 3
     steps:
-      - name: Check out code
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Set package version
+      - *checkout-source
+      - *setup-python
+      - &set-version
+        name: Set package version
         env:
           CURRENT_VERSION: ${{ needs.prepare_release.outputs.current_version }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
@@ -207,25 +201,9 @@ jobs:
     needs: prepare_release
     runs-on: ubuntu-latest
     steps:
-      - name: Check out code
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Set package version
-        env:
-          CURRENT_VERSION: ${{ needs.prepare_release.outputs.current_version }}
-          RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
-        run: >-
-          python .github/scripts/release_version.py set
-          --expected-current "$CURRENT_VERSION"
-          --version "$RELEASE_VERSION"
+      - *checkout-source
+      - *setup-python
+      - *set-version
 
       - name: Install build dependencies
         run: |
@@ -246,18 +224,13 @@ jobs:
     outputs:
       validated_attempt: ${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      - *checkout-source
       - uses: actions/download-artifact@v4
         with:
           pattern: cibw-*
           path: dist
           merge-multiple: true
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - *setup-python
 
       - name: Validate all distributions
         env:
@@ -282,17 +255,13 @@ jobs:
     needs: [prepare_release, validate]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - *checkout-source
+      - &download-distributions
+        uses: actions/download-artifact@v4
         with:
           name: python-distributions
           path: dist
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - *setup-python
       - name: Install Twine
         run: python -m pip install twine
 
@@ -352,13 +321,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          name: python-distributions
-          path: dist
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - *download-distributions
+      - *setup-python
 
       - name: Record published version
         id: version_commit
