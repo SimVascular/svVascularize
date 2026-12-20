@@ -296,16 +296,39 @@ def _index_json(index: str, *parts: str) -> dict | None:
     return payload
 
 
-def _fetch_pypi_files(index: str, project: str, version: str) -> set[str]:
+def _fetch_pypi_files(index: str, project: str, version: str) -> dict[str, str]:
     payload = _index_json(index, "pypi", project, version, "json")
     if payload is None:
-        return set()
+        return {}
     files = payload.get("urls")
-    if not isinstance(files, list) or any(
-        not isinstance(item, dict) or not isinstance(item.get("filename"), str) for item in files
-    ):
+    if not isinstance(files, list):
         raise ReleaseVersionError(f"Invalid distribution list for {project} {version} on {index}")
-    return {item["filename"] for item in files}
+    published = {}
+    for item in files:
+        name = item.get("filename") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not name or name in published:
+            raise ReleaseVersionError(
+                f"Invalid or duplicate filename for {project} on {index}: {name!r}"
+            )
+        digests = item.get("digests")
+        digest = digests.get("sha256") if isinstance(digests, dict) else None
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            raise ReleaseVersionError(f"Invalid SHA-256 for {name} on {index}")
+        published[name] = digest.lower()
+    return published
+
+
+def _missing_files(index: str, manifest: ReleaseManifest) -> dict[str, set[str]]:
+    missing = {}
+    for project, expected in sorted(manifest.sha256.items()):
+        published = _fetch_pypi_files(index, project, manifest.version)
+        for name, digest in published.items():
+            if name not in expected:
+                raise ReleaseVersionError(f"Unexpected file for {project} on {index}: {name}")
+            if digest != expected[name]:
+                raise ReleaseVersionError(f"SHA-256 mismatch for {name} on {index}")
+        missing[project] = expected.keys() - published.keys()
+    return missing
 
 
 def _verify_provenance(index: str, artifact: Artifact) -> None:
@@ -335,6 +358,42 @@ def _verify_provenance(index: str, artifact: Artifact) -> None:
     raise ReleaseVersionError(f"No matching publish provenance for {name} on {index}")
 
 
+def _wait_for_index(
+    index: str,
+    manifest: ReleaseManifest,
+    *,
+    required_projects: set[str],
+    provenance: list[Artifact] | None = None,
+    attempts: int = 12,
+    delay: float = 5.0,
+) -> dict[str, set[str]]:
+    if attempts < 1:
+        raise ReleaseVersionError("PyPI verification attempts must be at least 1")
+    pending = list(provenance or [])
+    for attempt in range(1, attempts + 1):
+        try:
+            missing = _missing_files(index, manifest)
+            problems = [
+                f"{project} missing: {', '.join(sorted(names))}"
+                for project, names in missing.items()
+                if project in required_projects and names
+            ]
+            if problems:
+                raise IndexRequestError("; ".join(problems))
+            # Retry delayed index entries without checking signed files twice.
+            while pending:
+                _verify_provenance(index, pending[-1])
+                pending.pop()
+            return missing
+        except IndexRequestError as exc:
+            if attempt == attempts:
+                raise ReleaseVersionError(
+                    f"Unable to verify {manifest.version} on {index} after {attempts} attempts: {exc}"
+                ) from exc
+            print(f"{index} verification attempt {attempt}/{attempts} incomplete: {exc}", flush=True)
+            time.sleep(delay)
+
+
 def verify_pypi(
     dist_dir: Path,
     expected_version: str,
@@ -343,49 +402,19 @@ def verify_pypi(
     attempts: int = 12,
     delay: float = 5.0,
     require_provenance: bool = False,
+    manifest_path: Path | None = None,
 ) -> None:
-    if attempts < 1:
-        raise ReleaseVersionError("PyPI verification attempts must be at least 1")
     artifacts = inspect_artifacts(dist_dir, expected_version)
-    expected: dict[str, set[str]] = {project: set() for project in SUPPORTED_PROJECTS}
-    for artifact in artifacts:
-        expected[artifact.project].add(artifact.path.name)
-
-    pending = artifacts if require_provenance else []
-    last_details = ""
-    for attempt in range(1, attempts + 1):
-        problems: list[str] = []
-        for project in sorted(expected):
-            try:
-                published = _fetch_pypi_files(index, project, expected_version)
-            except ReleaseVersionError as exc:
-                problems.append(str(exc))
-                continue
-            missing = sorted(expected[project] - published)
-            if missing:
-                problems.append(f"{project} missing: {', '.join(missing)}")
-        if not problems:
-            # Retry delayed index entries without checking signed files twice.
-            try:
-                while pending:
-                    _verify_provenance(index, pending[-1])
-                    pending.pop()
-            except IndexRequestError as exc:
-                problems.append(str(exc))
-            else:
-                return
-        last_details = "; ".join(problems)
-        if attempt < attempts:
-            print(
-                f"{index} verification attempt {attempt}/{attempts} incomplete: "
-                f"{last_details}",
-                flush=True,
-            )
-            time.sleep(delay)
-
-    raise ReleaseVersionError(
-        f"Unable to verify every {expected_version} artifact on {index} after "
-        f"{attempts} attempts: {last_details}"
+    manifest = ReleaseManifest.from_artifacts(artifacts)
+    if manifest_path is not None:
+        manifest.verify(manifest_path)
+    _wait_for_index(
+        index,
+        manifest,
+        required_projects=SUPPORTED_PROJECTS,
+        provenance=artifacts if require_provenance else None,
+        attempts=attempts,
+        delay=delay,
     )
 
 
@@ -423,11 +452,12 @@ def _build_parser() -> argparse.ArgumentParser:
     manifest.add_argument("--manifest", type=Path, help="Check against a saved release manifest")
 
     verify_index = subparsers.add_parser(
-        "verify-pypi", help="Confirm that both packages are available on the selected index"
+        "verify-pypi", help="Require exact filenames and SHA-256 hashes for both packages"
     )
     verify_index.add_argument("--index", choices=tuple(INDEX_HOSTS), default="pypi")
     verify_index.add_argument("--dist", type=Path, default=Path("dist"))
     verify_index.add_argument("--version", required=True)
+    verify_index.add_argument("--manifest", type=Path, help="Check the original release manifest")
     verify_index.add_argument("--attempts", type=int, default=12)
     verify_index.add_argument("--delay", type=float, default=5.0)
     verify_index.add_argument(
@@ -479,6 +509,7 @@ def main(argv: list[str] | None = None) -> int:
                 attempts=args.attempts,
                 delay=args.delay,
                 require_provenance=args.require_provenance,
+                manifest_path=args.manifest,
             )
             checks = "artifacts and provenance" if args.require_provenance else "artifacts"
             print(f"Verified all {args.version} release {checks} on {args.index}")
