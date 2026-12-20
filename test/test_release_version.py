@@ -95,14 +95,27 @@ def test_unrelated_artifact_is_rejected(dist):
         release.inspect_artifacts(dist, VERSION)
 
 
+def project_hashes(dist, project):
+    pattern = f"{project.replace('-', '_')}-*"
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in dist.glob(pattern)}
+
+
+def index_payload(dist, url):
+    project = "svv-accelerated" if "/svv-accelerated/" in url else "svv"
+    files = [
+        {"filename": name, "digests": {"sha256": digest}}
+        for name, digest in project_hashes(dist, project).items()
+    ]
+    return {"urls": files}
+
+
 @pytest.mark.parametrize("index, host", [("testpypi", "test.pypi.org"), ("pypi", "pypi.org")])
 def test_verify_both_projects_on_selected_index(dist, monkeypatch, index, host):
     requests = []
 
     def fake_index(request, timeout):
         requests.append(request.full_url)
-        pattern = "svv_accelerated-*" if "/svv-accelerated/" in request.full_url else "svv-*"
-        data = {"urls": [{"filename": path.name} for path in dist.glob(pattern)]}
+        data = index_payload(dist, request.full_url)
         return io.BytesIO(json.dumps(data).encode())
 
     monkeypatch.setattr(release.urllib.request, "urlopen", fake_index)
@@ -116,7 +129,7 @@ def test_verify_both_projects_on_selected_index(dist, monkeypatch, index, host):
 
 def test_index_missing_accelerator_is_not_success(dist, monkeypatch):
     def partial(index, project, version):
-        return {p.name for p in dist.glob("svv-*")} if project == "svv" else set()
+        return project_hashes(dist, project) if project == "svv" else {}
 
     monkeypatch.setattr(release, "_fetch_pypi_files", partial)
     with pytest.raises(release.ReleaseVersionError, match="svv-accelerated missing"):
@@ -154,8 +167,7 @@ def test_verify_publish_attestations_for_every_file(dist, monkeypatch, provenanc
     def fake_index(request, timeout):
         url = request.full_url
         if url.endswith("/json"):
-            pattern = "svv_accelerated-*" if "/svv-accelerated/" in url else "svv-*"
-            payload = {"urls": [{"filename": path.name} for path in dist.glob(pattern)]}
+            payload = index_payload(dist, url)
         else:
             filename = url.split("/")[-2]
             project = "svv-accelerated" if filename.startswith("svv_") else "svv"
@@ -210,7 +222,7 @@ def test_reject_untrusted_provenance(dist, monkeypatch, provenance, problem):
     monkeypatch.setattr(Attestation, "verify", verify)
     monkeypatch.setattr(release.urllib.request, "urlopen", fake_index)
     monkeypatch.setattr(
-        release, "_fetch_pypi_files", lambda *args: {p.name for p in dist.iterdir()}
+        release, "_fetch_pypi_files", lambda index, project, version: project_hashes(dist, project)
     )
     with pytest.raises(release.ReleaseVersionError, match="provenance"):
         release.verify_pypi(
@@ -230,7 +242,7 @@ def test_new_run_requires_unused_version_for_both_projects(monkeypatch, occupied
     def fetch(index, project, version):
         assert index == "testpypi"
         assert version == VERSION
-        return {"existing.whl"} if project == occupied else set()
+        return {"existing.whl": "0" * 64} if project == occupied else {}
 
     monkeypatch.setattr(release, "_fetch_pypi_files", fetch)
     status = release.main(["check-version", "--index", "testpypi", "--version", VERSION])
