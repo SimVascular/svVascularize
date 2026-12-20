@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -13,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from email.parser import BytesParser
 from pathlib import Path
 
@@ -53,6 +54,31 @@ class Artifact:
     path: Path
     project: str
     version: str
+
+
+@dataclass(frozen=True)
+class ReleaseManifest:
+    version: str
+    sha256: dict[str, dict[str, str]]
+
+    @classmethod
+    def from_artifacts(cls, artifacts: list[Artifact]) -> ReleaseManifest:
+        hashes: dict[str, dict[str, str]] = {project: {} for project in SUPPORTED_PROJECTS}
+        for artifact in artifacts:
+            digest = hashlib.sha256()
+            with artifact.path.open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
+            hashes[artifact.project][artifact.path.name] = digest.hexdigest()
+        return cls(artifacts[0].version, hashes)
+
+    def as_bytes(self) -> bytes:
+        return (json.dumps(asdict(self), indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+    def verify(self, path: Path) -> None:
+        # Compare the complete canonical document, including both projects and the version.
+        if path.read_bytes() != self.as_bytes():
+            raise ReleaseVersionError(f"Distributions do not match the SHA-256 manifest {path}")
 
 
 def _version_match(version: str) -> re.Match[str]:
@@ -216,6 +242,8 @@ def inspect_artifacts(dist_dir: Path, expected_version: str) -> list[Artifact]:
     present: set[str] = set()
     artifacts: list[Artifact] = []
     for path in paths:
+        if path.is_symlink() or not path.is_file():
+            raise ReleaseVersionError(f"Expected a regular distribution file: {path.name}")
         if path.name.endswith(".whl"):
             artifact = _inspect_wheel(path)
             target = _wheel_target(artifact)
@@ -390,6 +418,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     verify_dist.add_argument("--dist", type=Path, default=Path("dist"))
     verify_dist.add_argument("--version", required=True)
+    manifest = verify_dist.add_mutually_exclusive_group()
+    manifest.add_argument("--write-manifest", type=Path, help="Save the validated SHA-256 hashes")
+    manifest.add_argument("--manifest", type=Path, help="Check against a saved release manifest")
 
     verify_index = subparsers.add_parser(
         "verify-pypi", help="Confirm that both packages are available on the selected index"
@@ -431,6 +462,14 @@ def main(argv: list[str] | None = None) -> int:
                     )
         elif args.command == "verify-dist":
             artifacts = inspect_artifacts(args.dist, args.version)
+            if args.write_manifest:
+                if args.write_manifest.resolve().is_relative_to(args.dist.resolve()):
+                    raise ReleaseVersionError("Save the manifest outside the distribution directory")
+                manifest = ReleaseManifest.from_artifacts(artifacts)
+                with args.write_manifest.open("xb") as output:
+                    output.write(manifest.as_bytes())
+            elif args.manifest:
+                ReleaseManifest.from_artifacts(artifacts).verify(args.manifest)
             print(f"Validated {len(artifacts)} release artifacts for {args.version}")
         elif args.command == "verify-pypi":
             verify_pypi(
