@@ -8,7 +8,7 @@ Open **Actions → Build and publish Python packages → Run workflow** in
 | --- | --- | --- |
 | `build-only` | Checked-in version | Validate and save the distributions on GitHub Actions. |
 | `testpypi` (default) | Next version | Upload both packages to TestPyPI. Leave Git unchanged. |
-| `pypi` | Next version | Upload both packages to PyPI, then record the version, tag and GitHub release. |
+| `pypi` | Next version | After independent approval, upload both packages to PyPI and verify them before recording the version, tag and GitHub release. |
 
 The next version comes from `svv/__init__.py`. Choose `patch` (default), `minor`
 or `major`. For example, `0.0.57` becomes `0.0.58`, `0.1.0` or `1.0.0`.
@@ -16,29 +16,75 @@ Use the run ID and attempt in the job summary to distinguish builds.
 A [wheel build number](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#file-name-convention)
 only distinguishes wheels and would leave the source distribution unchanged.
 
+## Configure Trusted Publishing
+
+Before the first upload, a repository administrator must configure both
+[GitHub environments](https://github.com/SimVascular/svVascularize/settings/environments).
+The workflow checks these rules before building for the selected index.
+
+1. Create `testpypi` and `pypi`. For each, set **Deployment branches and tags**
+   to **Selected branches and tags**. Add exactly one rule of type **Branch**
+   with the name `main`. Leave the tag list empty.
+2. On `pypi`, enable **Required reviewers** and choose a person or team who
+   can review someone else's release. Enable **Prevent self-review** and
+   clear **Allow administrators to bypass configured protection rules**.
+   [Save the protection rules](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+
+On each index, a project owner must open **Manage → Publishing** for each
+package and [add a GitHub Trusted Publisher](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
+Use owner `SimVascular`, repository `svVascularize` and workflow filename
+`pypi.yml` for all four registrations. Set the environment explicitly.
+
+| Index | Projects to register separately | GitHub environment |
+| --- | --- | --- |
+| TestPyPI | [svv](https://test.pypi.org/project/svv/) and [svv-accelerated](https://test.pypi.org/project/svv-accelerated/) | `testpypi` |
+| PyPI | [svv](https://pypi.org/project/svv/) and [svv-accelerated](https://pypi.org/project/svv-accelerated/) | `pypi` |
+
+Check both registrations before uploading to an index. A missing registration
+can leave a partial release. Only the `publish` job receives `id-token: write`.
+It exchanges the GitHub identity for short-lived credentials and has no
+repository write access. The workflow needs no package index secrets.
+
 ## Verify a release
 
 1. Run `build-only` first. Packaging pull requests also run in this mode.
    Check the `python-distributions` artifact for six base wheels, thirty
    accelerator wheels (CPython 3.9–3.13) and one `svv` source archive.
-2. Check that the repository has a project token for each package on the
-   selected index. TestPyPI uses `TEST_PYPI_PASSWORD_SVV` and
-   `TEST_PYPI_PASSWORD_ACCEL`. PyPI uses `PYPI_PASSWORD_SVV` and
-   `PYPI_PASSWORD_ACCEL`.
-3. Run `testpypi` once for the intended version. Confirm both projects list
-   that version and that the branch, tags and GitHub releases are unchanged.
-4. When ready for production, select `pypi` with the same commit and bump.
-   Each run rebuilds the packages. The workflow uploads the accelerator
-   first because `svv[accel]` requires its exact version.
-5. Confirm the unprefixed `X.Y.Z` tag points to the version commit and the
-   GitHub release includes both projects' files.
+2. Run `testpypi` once for the intended version. Wait for `verify_upload` to
+   succeed. Confirm both projects list the new version and that the branch,
+   tags and GitHub releases are unchanged.
+3. For production, select `pypi` with the same commit and bump. Each run
+   rebuilds the packages. A different reviewer must check the commit, version
+   and validated files before approving the pending `pypi` deployments.
+   The accelerator goes first because `svv[accel]` requires its exact version.
+4. Check `verify_upload` on PyPI. Confirm the unprefixed `X.Y.Z` tag points to
+   the version commit and the GitHub release includes both projects' files.
+
+On each index, `verify_upload` checks every expected filename and verifies
+its [publish attestation](https://docs.pypi.org/attestations/consuming-attestations/)
+against the saved distribution. It requires the registered repository,
+workflow and environment. For both projects, check the file details on the
+index for the Trusted Publisher and compare the linked source commit with
+the run summary. Only a verified PyPI run can record a GitHub release.
+
+### Retire the old credentials once per index
+
+After verifying **both** projects on TestPyPI, revoke the two old TestPyPI
+tokens there and delete `TEST_PYPI_PASSWORD_SVV` and `TEST_PYPI_PASSWORD_ACCEL`
+from GitHub Actions secrets. After the first approved PyPI release passes
+the same checks, revoke the two production tokens on PyPI and delete
+`PYPI_PASSWORD_SVV` and `PYPI_PASSWORD_ACCEL` from GitHub Actions secrets.
 
 ## Recover an interrupted run
 
-- If the branch advances before upload, start again from the latest commit.
+- If the branch advances before any files upload, start from the latest commit.
+  If some files already uploaded, reconcile that version before building again.
 - A new upload run stops if either project already has files for that version.
   Use **Re-run failed jobs** on the original run to resume a partial upload
-  using its saved distributions. Index verification checks filenames only.
+  from its saved distributions while the source commit is still current.
+- If verification fails, inspect the publisher identity and the affected file
+  on the selected index. Investigate any mismatch before recording a release
+  or revoking tokens. Retry a transient index error on the original run.
 - If production upload succeeded but recording the release failed, reconcile
   the version commit, tag and release assets with that run before starting
   another release. Never force-push a version change.
