@@ -51,8 +51,10 @@ repository write access. The workflow needs no package index secrets.
 ## Verify a release
 
 1. Run `build-only` first. Packaging pull requests also run in this mode.
-   Check the `python-distributions` artifact for six base wheels, thirty
-   accelerator wheels (CPython 3.9–3.13) and one `svv` source archive.
+   The `python-distributions` artifact contains `manifest.json` alongside
+   `dist/`, which holds six base wheels, thirty accelerator wheels
+   (CPython 3.9–3.13) and one `svv` source archive. The manifest records the
+   shared version and each file's SHA-256 hash grouped by project.
 2. Run `testpypi` once for the intended version. Wait for `verify_upload` to
    succeed. Confirm both projects list the new version and that the branch,
    tags and GitHub releases are unchanged.
@@ -63,12 +65,17 @@ repository write access. The workflow needs no package index secrets.
 4. Check `verify_upload` on PyPI. Confirm the unprefixed `X.Y.Z` tag points to
    the version commit and the GitHub release includes both projects' files.
 
-On each index, `verify_upload` checks every expected filename and verifies
-its [publish attestation](https://docs.pypi.org/attestations/consuming-attestations/)
-against the saved distribution. It requires the registered repository,
-workflow and environment. For both projects, check the file details on the
-index for the Trusted Publisher and compare the linked source commit with
-the run summary. Only a verified PyPI run can record a GitHub release.
+Before each upload, the workflow checks the saved files against the manifest
+and compares both projects on the selected index. It stages only missing files
+and stops on an unexpected filename or SHA-256 mismatch.
+
+After upload, `verify_upload` requires an exact match for both projects and
+verifies each [publish attestation](https://docs.pypi.org/attestations/consuming-attestations/)
+against the saved file, repository, workflow and environment. It makes up to
+12 attempts, waiting five seconds between attempts for delayed entries.
+Check the Trusted Publisher and linked source commit on each project's file
+details page against the run summary. The production job rechecks the filenames
+and hashes on PyPI before recording the version, tag and GitHub release.
 
 ### Retire the old credentials once per index
 
@@ -84,7 +91,9 @@ the same checks, revoke the two production tokens on PyPI and delete
   If some files already uploaded, reconcile that version before building again.
 - A new upload run stops if either project already has files for that version.
   Use **Re-run failed jobs** on the original run to resume a partial upload
-  from its saved distributions while the source commit is still current.
+  while the source commit is still current. This reuses the validated artifact
+  by ID. If the artifact has expired or any hashes conflict, stop and reconcile
+  the published files before choosing a new version.
 - If verification fails, inspect the publisher identity and the affected file
   on the selected index. Investigate any mismatch before recording a release
   or revoking tokens. Retry a transient index error on the original run.
