@@ -113,7 +113,8 @@ jobs:
       matrix:
         platform:
           - {runner: macos-15, archs: universal2, native_args: "--arch universal2"}
-          - {runner: ubuntu-latest, archs: "x86_64 aarch64", native_args: ""}
+          - {runner: ubuntu-latest, archs: x86_64, native_args: ""}
+          - {runner: ubuntu-24.04-arm, archs: aarch64, native_args: ""}
           - {runner: windows-latest, archs: AMD64, native_args: "--arch x86_64"}
         package: [svv, svv-accelerated]
     env:
