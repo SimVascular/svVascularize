@@ -37,6 +37,9 @@ concurrency:
 jobs:
   prepare_release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       destination: ${{ steps.plan.outputs.destination }}
       current_version: ${{ steps.plan.outputs.current_version }}
@@ -69,8 +72,9 @@ jobs:
           case "$DESTINATION" in
             build-only) ;;
             testpypi|pypi)
-              if [[ "$GITHUB_REPOSITORY" != "SimVascular/svVascularize" || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
-                echo "::error::Upload from the default branch of SimVascular/svVascularize."
+              if [[ "$GITHUB_REPOSITORY" != "SimVascular/svVascularize" ||
+                    "$DEFAULT_BRANCH" != main || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+                echo "::error::Upload from the main branch of SimVascular/svVascularize."
                 exit 1
               fi
               version=$(python .github/scripts/release_version.py next --bump "$VERSION_BUMP")
@@ -88,10 +92,35 @@ jobs:
             echo "- Package version: $current → $version"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - &install-verifier
+        name: Install the PyPI attestation verifier
+        run: python -m pip install pypi-attestations==0.0.32
+
       - name: Test release version and artifact validation
         run: |
           python -m pip install pytest
           python -m pytest -q test/test_release_version.py
+
+      # Referencing a missing environment would create it without protection rules.
+      - name: Check deployment restrictions before building
+        if: steps.plan.outputs.destination != 'build-only'
+        env:
+          DESTINATION: ${{ steps.plan.outputs.destination }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/environments/$DESTINATION"
+          if ! settings=$(gh api "$endpoint"); then
+            echo "::error::Cannot read the $DESTINATION environment. Check its setup in docs/PYPI_RELEASE.md."
+            exit 1
+          fi
+          if ! jq -e '.deployment_branch_policy.custom_branch_policies == true' <<< "$settings" >/dev/null ||
+             ! gh api "$endpoint/deployment-branch-policies" | jq -e '
+               .total_count == 1 and .branch_policies[0].type == "branch" and .branch_policies[0].name == "main"
+             ' >/dev/null; then
+            echo "::error::Restrict the $DESTINATION environment to the main branch only."
+            exit 1
+          fi
 
       - name: Check version availability before building
         if: steps.plan.outputs.destination != 'build-only'
@@ -254,67 +283,96 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       (needs.prepare_release.outputs.destination == 'testpypi' || needs.prepare_release.outputs.destination == 'pypi')
-    env:
-      DESTINATION: ${{ needs.prepare_release.outputs.destination }}
     needs: [prepare_release, validate]
     runs-on: ubuntu-latest
+    environment: ${{ needs.prepare_release.outputs.destination }}
+    permissions:
+      id-token: write
+    # svv[accel] needs the matching accelerator. Run the publisher once per job.
+    strategy:
+      max-parallel: 1
+      matrix:
+        package: [svv-accelerated, svv]
     steps:
-      - *checkout-source
       - &download-distributions
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-distributions
           path: dist
-      - *setup-python
-      - name: Install Twine
-        run: python -m pip install twine
+
+      - name: Stage validated files for this package
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          mkdir upload
+          case "$PACKAGE" in
+            svv-accelerated) mv dist/svv_accelerated-*.whl upload/ ;;
+            svv) mv dist/svv-*.whl dist/svv-*.tar.gz upload/ ;;
+            *) exit 1 ;;
+          esac
+
+      # A serial matrix alone does not guarantee upload order on retries.
+      - name: Wait for the matching accelerator wheels before publishing svv
+        if: matrix.package == 'svv'
+        working-directory: dist
+        env:
+          INDEX_HOST: ${{ needs.prepare_release.outputs.destination == 'pypi' && 'pypi.org' || 'test.pypi.org' }}
+          RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
+        run: |
+          set -euo pipefail
+          url="https://$INDEX_HOST/pypi/svv-accelerated/$RELEASE_VERSION/json"
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 30 "$url" |
+               jq -ne --args '($ARGS.positional - [input.urls[].filename]) == []' svv_accelerated-*.whl >/dev/null; then
+              exit 0
+            fi
+            if [[ "$attempt" != 12 ]]; then sleep 5; fi
+          done
+          echo "::error::Missing svv-accelerated wheels for $RELEASE_VERSION on $INDEX_HOST."
+          exit 1
 
       - name: Confirm release source is current
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          remote_sha=$(git ls-remote --exit-code origin "refs/heads/$DEFAULT_BRANCH" | cut -f1)
+          remote_sha=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/heads/$DEFAULT_BRANCH" | cut -f1)
           if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
-            echo "::error title=Release source changed::${DEFAULT_BRANCH} advanced from ${GITHUB_SHA} to ${remote_sha} while artifacts were building. Run the workflow again."
+            echo "::error title=Release source changed::${DEFAULT_BRANCH} advanced from ${GITHUB_SHA} to ${remote_sha}. Check for partial uploads before restarting."
             exit 1
           fi
 
-      - name: Upload both distributions
-        id: upload
-        shell: bash
-        env:
-          VALIDATED_ATTEMPT: ${{ needs.validate.outputs.validated_attempt }}
-          TWINE_USERNAME: __token__
-          SVV_TOKEN: ${{ secrets[env.DESTINATION == 'pypi' && 'PYPI_PASSWORD_SVV' || 'TEST_PYPI_PASSWORD_SVV'] }}
-          ACCEL_TOKEN: ${{ secrets[env.DESTINATION == 'pypi' && 'PYPI_PASSWORD_ACCEL' || 'TEST_PYPI_PASSWORD_ACCEL'] }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$SVV_TOKEN" || -z "$ACCEL_TOKEN" ]]; then
-            echo "::error::Both project tokens must be configured for $DESTINATION."
-            exit 1
-          fi
-          options=(--non-interactive --repository "$DESTINATION")
-          # Only retrying the original validated files may skip previous uploads.
-          if [[ -n "$VALIDATED_ATTEMPT" && "$VALIDATED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
-            options+=(--skip-existing)
-          fi
-          # Publish the exact-version dependency before making svv[accel] available.
-          TWINE_PASSWORD="$ACCEL_TOKEN" python -m twine upload "${options[@]}" dist/svv_accelerated-*.whl
-          TWINE_PASSWORD="$SVV_TOKEN" python -m twine upload "${options[@]}" dist/svv-*.whl dist/svv-*.tar.gz
+      - name: Publish with a Trusted Publisher
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: upload/
+          repository-url: ${{ needs.prepare_release.outputs.destination == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+          attestations: true
+          # Only a retry with files validated on an earlier attempt may skip existing uploads.
+          skip-existing: ${{ needs.validate.outputs.validated_attempt != '' && needs.validate.outputs.validated_attempt != github.run_attempt }}
 
-      - name: Verify published artifacts
+  verify_upload:
+    needs: [prepare_release, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout-source
+      - *download-distributions
+      - *setup-python
+      - *install-verifier
+      - name: Verify published artifacts and their provenance
         env:
+          DESTINATION: ${{ needs.prepare_release.outputs.destination }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
         run: >-
           python .github/scripts/release_version.py verify-pypi
+          --require-provenance
           --index "$DESTINATION"
           --dist dist
           --version "$RELEASE_VERSION"
 
   github_release:
     if: github.event_name == 'workflow_dispatch' && needs.prepare_release.outputs.destination == 'pypi'
-    needs: [prepare_release, publish]
+    needs: [prepare_release, verify_upload]
     runs-on: ubuntu-latest
     permissions:
       contents: write

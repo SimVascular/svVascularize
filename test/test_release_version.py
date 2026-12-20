@@ -1,5 +1,6 @@
 """Exercise the release checks with small, synthetic distributions."""
 
+import hashlib
 import io
 import json
 import sys
@@ -122,6 +123,102 @@ def test_index_missing_accelerator_is_not_success(dist, monkeypatch):
         release.verify_pypi(dist, VERSION, index="testpypi", attempts=1)
 
 
+@pytest.fixture
+def provenance():
+    pytest.importorskip("pypi_attestations")
+    publisher = {
+        "kind": "GitHub",
+        "repository": "SimVascular/svVascularize",
+        "workflow": "pypi.yml",
+        "environment": "testpypi",
+    }
+    # Stub only signature verification, leaving the provenance parser in use.
+    attestation = {
+        "version": 1,
+        "verification_material": {"certificate": "YQ==", "transparency_entries": [{}]},
+        "envelope": {"statement": "Yg==", "signature": "Yw=="},
+    }
+    bundle = {"publisher": publisher, "attestations": [attestation]}
+    return {"version": 1, "attestation_bundles": [bundle]}
+
+
+@pytest.mark.parametrize("index, host", [("testpypi", "test.pypi.org"), ("pypi", "pypi.org")])
+def test_verify_publish_attestations_for_every_file(dist, monkeypatch, provenance, index, host):
+    from pypi_attestations import Attestation
+
+    provenance["attestation_bundles"][0]["publisher"]["environment"] = index
+    verified = {}
+    delayed = f"svv-{VERSION}.tar.gz"
+    requests = []
+
+    def fake_index(request, timeout):
+        url = request.full_url
+        if url.endswith("/json"):
+            pattern = "svv_accelerated-*" if "/svv-accelerated/" in url else "svv-*"
+            payload = {"urls": [{"filename": path.name} for path in dist.glob(pattern)]}
+        else:
+            filename = url.split("/")[-2]
+            project = "svv-accelerated" if filename.startswith("svv_") else "svv"
+            assert url == f"https://{host}/integrity/{project}/{VERSION}/{filename}/provenance"
+            requests.append(filename)
+            if filename == delayed and requests.count(delayed) == 1:
+                raise release.urllib.error.HTTPError(url, 404, "Pending", {}, None)
+            payload = provenance
+        return io.BytesIO(json.dumps(payload).encode())
+
+    def verify(self, publisher, distribution):
+        assert publisher.environment == index
+        verified[distribution.name] = distribution.digest
+        return "https://docs.pypi.org/attestations/publish/v1", None
+
+    monkeypatch.setattr(release.urllib.request, "urlopen", fake_index)
+    monkeypatch.setattr(Attestation, "verify", verify)
+    args = ["verify-pypi", "--index", index, "--dist", str(dist), "--version", VERSION]
+    assert release.main([*args, "--require-provenance", "--attempts", "2", "--delay", "0"]) == 0
+    assert verified == {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in dist.iterdir()}
+    assert len(requests) == 38
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["repository", "workflow", "environment", "unsigned", "invalid", "wrong-predicate", "missing"],
+)
+def test_reject_untrusted_provenance(dist, monkeypatch, provenance, problem):
+    from pypi_attestations import Attestation, VerificationError
+
+    bundle = provenance["attestation_bundles"][0]
+    if problem in bundle["publisher"]:
+        bundle["publisher"][problem] = "unexpected"
+    elif problem == "unsigned":
+        bundle["attestations"] = []
+
+    requests = []
+
+    def fake_index(request, timeout):
+        requests.append(request.full_url)
+        if problem == "missing":
+            raise release.urllib.error.HTTPError(request.full_url, 404, "Missing", {}, None)
+        return io.BytesIO(json.dumps(provenance).encode())
+
+    def verify(self, publisher, distribution):
+        if problem == "invalid":
+            raise VerificationError("subject does not match distribution digest")
+        if problem == "wrong-predicate":
+            return "https://slsa.dev/provenance/v1", {}
+        return "https://docs.pypi.org/attestations/publish/v1", None
+
+    monkeypatch.setattr(Attestation, "verify", verify)
+    monkeypatch.setattr(release.urllib.request, "urlopen", fake_index)
+    monkeypatch.setattr(
+        release, "_fetch_pypi_files", lambda *args: {p.name for p in dist.iterdir()}
+    )
+    with pytest.raises(release.ReleaseVersionError, match="provenance"):
+        release.verify_pypi(
+            dist, VERSION, index="testpypi", require_provenance=True, attempts=2, delay=0
+        )
+    assert len(requests) == (2 if problem == "missing" else 1)
+
+
 def test_build_only_is_not_an_index():
     with pytest.raises(SystemExit) as exit_info:
         release.main(["verify-pypi", "--index", "build-only", "--version", VERSION])
@@ -140,7 +237,7 @@ def test_new_run_requires_unused_version_for_both_projects(monkeypatch, occupied
     assert status == (0 if occupied is None else 1)
 
 
-@pytest.mark.parametrize("response", [b"not JSON", b"{}", b'{"urls": [{}]}'])
+@pytest.mark.parametrize("response", [b"not JSON", b"null", b"{}", b'{"urls": [{}]}'])
 def test_invalid_index_response_is_not_an_available_version(monkeypatch, response):
     monkeypatch.setattr(release.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(response))
     assert release.main(["check-version", "--index", "pypi", "--version", VERSION]) == 1
