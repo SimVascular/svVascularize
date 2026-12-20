@@ -251,7 +251,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       artifact_id: ${{ steps.distributions.outputs.artifact-id }}
-      validated_attempt: ${{ github.run_attempt }}
     steps:
       - *checkout-source
       - uses: actions/download-artifact@v4
@@ -285,6 +284,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ needs.prepare_release.outputs.destination }}
     permissions:
+      contents: read
       id-token: write
     # svv[accel] needs the matching accelerator. Run the publisher once per job.
     strategy:
@@ -292,6 +292,14 @@ jobs:
       matrix:
         package: [svv-accelerated, svv]
     steps:
+      - name: Check out only the release checker from the triggering commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: /.github/scripts/release_version.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - &download-distributions
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -299,36 +307,15 @@ jobs:
           artifact-ids: ${{ needs.validate.outputs.artifact_id || 'missing' }}
           path: release
 
-      - name: Stage validated files for this package
+      - name: Check both projects and stage missing files for this package
         env:
           PACKAGE: ${{ matrix.package }}
-        run: |
-          mkdir upload
-          case "$PACKAGE" in
-            svv-accelerated) mv release/dist/svv_accelerated-*.whl upload/ ;;
-            svv) mv release/dist/svv-*.whl release/dist/svv-*.tar.gz upload/ ;;
-            *) exit 1 ;;
-          esac
-
-      # A serial matrix alone does not guarantee upload order on retries.
-      - name: Wait for the matching accelerator wheels before publishing svv
-        if: matrix.package == 'svv'
-        working-directory: release/dist
-        env:
-          INDEX_HOST: ${{ needs.prepare_release.outputs.destination == 'pypi' && 'pypi.org' || 'test.pypi.org' }}
+          DESTINATION: ${{ needs.prepare_release.outputs.destination }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
-        run: |
-          set -euo pipefail
-          url="https://$INDEX_HOST/pypi/svv-accelerated/$RELEASE_VERSION/json"
-          for attempt in {1..12}; do
-            if curl -fsS --max-time 30 "$url" |
-               jq -ne --args '($ARGS.positional - [input.urls[].filename]) == []' svv_accelerated-*.whl >/dev/null; then
-              exit 0
-            fi
-            if [[ "$attempt" != 12 ]]; then sleep 5; fi
-          done
-          echo "::error::Missing svv-accelerated wheels for $RELEASE_VERSION on $INDEX_HOST."
-          exit 1
+        run: >-
+          python3 -I .github/scripts/release_version.py stage-upload
+          --index "$DESTINATION" --version "$RELEASE_VERSION" --project "$PACKAGE"
+          --dist release/dist --manifest release/manifest.json --upload-dir upload
 
       - name: Confirm release source is current
         env:
@@ -342,13 +329,12 @@ jobs:
           fi
 
       - name: Publish with a Trusted Publisher
+        if: hashFiles('upload/*') != ''
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: upload/
           repository-url: ${{ needs.prepare_release.outputs.destination == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
           attestations: true
-          # Only a retry with files validated on an earlier attempt may skip existing uploads.
-          skip-existing: ${{ needs.validate.outputs.validated_attempt != '' && needs.validate.outputs.validated_attempt != github.run_attempt }}
 
   verify_upload:
     needs: [prepare_release, validate, publish]
