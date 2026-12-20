@@ -303,8 +303,16 @@ jobs:
           TWINE_PASSWORD="$ACCEL_TOKEN" python -m twine upload "${options[@]}" dist/svv_accelerated-*.whl
           TWINE_PASSWORD="$SVV_TOKEN" python -m twine upload "${options[@]}" dist/svv-*.whl dist/svv-*.tar.gz
 
+  verify_upload:
+    needs: [prepare_release, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout-source
+      - *download-distributions
+      - *setup-python
       - name: Verify published artifacts
         env:
+          DESTINATION: ${{ needs.prepare_release.outputs.destination }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
         run: >-
           python .github/scripts/release_version.py verify-pypi
@@ -314,7 +322,7 @@ jobs:
 
   github_release:
     if: github.event_name == 'workflow_dispatch' && needs.prepare_release.outputs.destination == 'pypi'
-    needs: [prepare_release, publish]
+    needs: [prepare_release, verify_upload]
     runs-on: ubuntu-latest
     permissions:
       contents: write
