@@ -318,6 +318,26 @@ jobs:
             *) exit 1 ;;
           esac
 
+      # A serial matrix alone does not guarantee upload order on retries.
+      - name: Wait for the matching accelerator wheels before publishing svv
+        if: matrix.package == 'svv'
+        working-directory: dist
+        env:
+          INDEX_HOST: ${{ needs.prepare_release.outputs.destination == 'pypi' && 'pypi.org' || 'test.pypi.org' }}
+          RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
+        run: |
+          set -euo pipefail
+          url="https://$INDEX_HOST/pypi/svv-accelerated/$RELEASE_VERSION/json"
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 30 "$url" |
+               jq -ne --args '($ARGS.positional - [input.urls[].filename]) == []' svv_accelerated-*.whl >/dev/null; then
+              exit 0
+            fi
+            if [[ "$attempt" != 12 ]]; then sleep 5; fi
+          done
+          echo "::error::Missing svv-accelerated wheels for $RELEASE_VERSION on $INDEX_HOST."
+          exit 1
+
       - name: Confirm release source is current
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
