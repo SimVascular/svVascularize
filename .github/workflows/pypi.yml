@@ -92,6 +92,10 @@ jobs:
             echo "- Package version: $current → $version"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - &install-verifier
+        name: Install the PyPI attestation verifier
+        run: python -m pip install pypi-attestations==0.0.32
+
       - name: Test release version and artifact validation
         run: |
           python -m pip install pytest
@@ -341,12 +345,14 @@ jobs:
       - *checkout-source
       - *download-distributions
       - *setup-python
-      - name: Verify published artifacts
+      - *install-verifier
+      - name: Verify published artifacts and their provenance
         env:
           DESTINATION: ${{ needs.prepare_release.outputs.destination }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
         run: >-
           python .github/scripts/release_version.py verify-pypi
+          --require-provenance
           --index "$DESTINATION"
           --dist dist
           --version "$RELEASE_VERSION"
