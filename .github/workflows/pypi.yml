@@ -142,7 +142,8 @@ jobs:
       matrix:
         platform:
           - {runner: macos-15, archs: universal2, native_args: "--arch universal2"}
-          - {runner: ubuntu-latest, archs: "x86_64 aarch64", native_args: ""}
+          - {runner: ubuntu-latest, archs: x86_64, native_args: ""}
+          - {runner: ubuntu-24.04-arm, archs: aarch64, native_args: ""}
           - {runner: windows-latest, archs: AMD64, native_args: "--arch x86_64"}
         package: [svv, svv-accelerated]
     env:
@@ -164,12 +165,6 @@ jobs:
 
       - name: Install cibuildwheel
         run: python -m pip install cibuildwheel==4.3.0
-
-      - name: Set up QEMU (Linux only)
-        if: runner.os == 'Linux'
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
 
       - name: Build platform wheels with bundled executables
         if: matrix.package == 'svv'
