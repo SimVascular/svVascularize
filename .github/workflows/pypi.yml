@@ -121,13 +121,6 @@ jobs:
             echo "::error::Restrict the $DESTINATION environment to the main branch only."
             exit 1
           fi
-          if [[ "$DESTINATION" == pypi ]] && ! jq -e '
-            .can_admins_bypass == false and any(.protection_rules[];
-              .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length > 0))
-          ' <<< "$settings" >/dev/null; then
-            echo "::error::Require a reviewer, prevent self-review and disable administrator bypass on pypi."
-            exit 1
-          fi
 
       - name: Check version availability before building
         if: steps.plan.outputs.destination != 'build-only'

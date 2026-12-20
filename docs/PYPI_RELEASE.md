@@ -8,7 +8,7 @@ Open **Actions → Build and publish Python packages → Run workflow** in
 | --- | --- | --- |
 | `build-only` | Checked-in version | Validate and save the distributions on GitHub Actions. |
 | `testpypi` (default) | Next version | Upload both packages to TestPyPI. Leave Git unchanged. |
-| `pypi` | Next version | After independent approval, upload both packages to PyPI and verify them before recording the version, tag and GitHub release. |
+| `pypi` | Next version | Upload both packages to PyPI and verify them before recording the version, tag and GitHub release. |
 
 The next version comes from `svv/__init__.py`. Choose `patch` (default), `minor`
 or `major`. For example, `0.0.57` becomes `0.0.58`, `0.1.0` or `1.0.0`.
@@ -20,15 +20,18 @@ only distinguishes wheels and would leave the source distribution unchanged.
 
 Before the first upload, a repository administrator must configure both
 [GitHub environments](https://github.com/SimVascular/svVascularize/settings/environments).
-The workflow checks these rules before building for the selected index.
+Before building, the workflow checks that the selected environment exists
+and allows deployments only from `main`.
 
 1. Create `testpypi` and `pypi`. For each, set **Deployment branches and tags**
    to **Selected branches and tags**. Add exactly one rule of type **Branch**
    with the name `main`. Leave the tag list empty.
-2. On `pypi`, enable **Required reviewers** and choose a person or team who
-   can review someone else's release. Enable **Prevent self-review** and
+2. To require independent approval on `pypi`, enable **Required reviewers**
+   and choose a person or team. Enable **Prevent self-review** and
    clear **Allow administrators to bypass configured protection rules**.
    [Save the protection rules](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+   GitHub enforces these rules when the publish job starts. Without required
+   reviewers, production uploads can proceed without a second person's approval.
 
 On each index, a project owner must open **Manage → Publishing** for each
 package and [add a GitHub Trusted Publisher](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
@@ -54,8 +57,8 @@ repository write access. The workflow needs no package index secrets.
    succeed. Confirm both projects list the new version and that the branch,
    tags and GitHub releases are unchanged.
 3. For production, select `pypi` with the same commit and bump. Each run
-   rebuilds the packages. A different reviewer must check the commit, version
-   and validated files before approving the pending `pypi` deployments.
+   rebuilds the packages. If GitHub requests approval, the reviewer should
+   check the commit, version and validated files before approving deployment.
    The accelerator goes first because `svv[accel]` requires its exact version.
 4. Check `verify_upload` on PyPI. Confirm the unprefixed `X.Y.Z` tag points to
    the version commit and the GitHub release includes both projects' files.
@@ -71,7 +74,7 @@ the run summary. Only a verified PyPI run can record a GitHub release.
 
 After verifying **both** projects on TestPyPI, revoke the two old TestPyPI
 tokens there and delete `TEST_PYPI_PASSWORD_SVV` and `TEST_PYPI_PASSWORD_ACCEL`
-from GitHub Actions secrets. After the first approved PyPI release passes
+from GitHub Actions secrets. After the first PyPI release passes
 the same checks, revoke the two production tokens on PyPI and delete
 `PYPI_PASSWORD_SVV` and `PYPI_PASSWORD_ACCEL` from GitHub Actions secrets.
 
