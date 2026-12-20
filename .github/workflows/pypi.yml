@@ -37,6 +37,9 @@ concurrency:
 jobs:
   prepare_release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       destination: ${{ steps.plan.outputs.destination }}
       current_version: ${{ steps.plan.outputs.current_version }}
@@ -69,8 +72,9 @@ jobs:
           case "$DESTINATION" in
             build-only) ;;
             testpypi|pypi)
-              if [[ "$GITHUB_REPOSITORY" != "SimVascular/svVascularize" || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
-                echo "::error::Upload from the default branch of SimVascular/svVascularize."
+              if [[ "$GITHUB_REPOSITORY" != "SimVascular/svVascularize" ||
+                    "$DEFAULT_BRANCH" != main || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+                echo "::error::Upload from the main branch of SimVascular/svVascularize."
                 exit 1
               fi
               version=$(python .github/scripts/release_version.py next --bump "$VERSION_BUMP")
@@ -92,6 +96,34 @@ jobs:
         run: |
           python -m pip install pytest
           python -m pytest -q test/test_release_version.py
+
+      # Referencing a missing environment would create it without protection rules.
+      - name: Check deployment restrictions before building
+        if: steps.plan.outputs.destination != 'build-only'
+        env:
+          DESTINATION: ${{ steps.plan.outputs.destination }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/environments/$DESTINATION"
+          if ! settings=$(gh api "$endpoint"); then
+            echo "::error::Cannot read the $DESTINATION environment. Check its setup in docs/PYPI_RELEASE.md."
+            exit 1
+          fi
+          if ! jq -e '.deployment_branch_policy.custom_branch_policies == true' <<< "$settings" >/dev/null ||
+             ! gh api "$endpoint/deployment-branch-policies" | jq -e '
+               .total_count == 1 and .branch_policies[0].type == "branch" and .branch_policies[0].name == "main"
+             ' >/dev/null; then
+            echo "::error::Restrict the $DESTINATION environment to the main branch only."
+            exit 1
+          fi
+          if [[ "$DESTINATION" == pypi ]] && ! jq -e '
+            .can_admins_bypass == false and any(.protection_rules[];
+              .type == "required_reviewers" and .prevent_self_review == true and (.reviewers | length > 0))
+          ' <<< "$settings" >/dev/null; then
+            echo "::error::Require a reviewer, prevent self-review and disable administrator bypass on pypi."
+            exit 1
+          fi
 
       - name: Check version availability before building
         if: steps.plan.outputs.destination != 'build-only'
