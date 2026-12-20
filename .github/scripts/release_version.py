@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import sys
 import tarfile
 import time
@@ -394,6 +395,30 @@ def _wait_for_index(
             time.sleep(delay)
 
 
+def stage_upload(
+    dist_dir: Path,
+    expected_version: str,
+    *,
+    index: str,
+    project: str,
+    manifest_path: Path,
+    upload_dir: Path,
+) -> None:
+    artifacts = inspect_artifacts(dist_dir, expected_version)
+    manifest = ReleaseManifest.from_artifacts(artifacts)
+    manifest.verify(manifest_path)
+
+    # Check both projects before staging either. svv[accel] needs every matching wheel.
+    missing = _wait_for_index(
+        index, manifest, required_projects={"svv-accelerated"} if project == "svv" else set()
+    )
+    # Always start with a new directory so stale files cannot be uploaded on a retry.
+    upload_dir.mkdir()
+    for name in sorted(missing[project]):
+        shutil.copyfile(dist_dir / name, upload_dir / name)
+    print(f"Staged {len(missing[project])} missing files for {project} {expected_version} on {index}")
+
+
 def verify_pypi(
     dist_dir: Path,
     expected_version: str,
@@ -451,6 +476,16 @@ def _build_parser() -> argparse.ArgumentParser:
     manifest.add_argument("--write-manifest", type=Path, help="Save the validated SHA-256 hashes")
     manifest.add_argument("--manifest", type=Path, help="Check against a saved release manifest")
 
+    stage = subparsers.add_parser(
+        "stage-upload", help="Check both projects and stage only missing distributions"
+    )
+    stage.add_argument("--index", choices=tuple(INDEX_HOSTS), required=True)
+    stage.add_argument("--project", choices=sorted(SUPPORTED_PROJECTS), required=True)
+    stage.add_argument("--version", required=True)
+    stage.add_argument("--dist", type=Path, default=Path("dist"))
+    stage.add_argument("--manifest", type=Path, required=True)
+    stage.add_argument("--upload-dir", type=Path, default=Path("upload"))
+
     verify_index = subparsers.add_parser(
         "verify-pypi", help="Require exact filenames and SHA-256 hashes for both packages"
     )
@@ -501,6 +536,15 @@ def main(argv: list[str] | None = None) -> int:
             elif args.manifest:
                 ReleaseManifest.from_artifacts(artifacts).verify(args.manifest)
             print(f"Validated {len(artifacts)} release artifacts for {args.version}")
+        elif args.command == "stage-upload":
+            stage_upload(
+                args.dist,
+                args.version,
+                index=args.index,
+                project=args.project,
+                manifest_path=args.manifest,
+                upload_dir=args.upload_dir,
+            )
         elif args.command == "verify-pypi":
             verify_pypi(
                 args.dist,
