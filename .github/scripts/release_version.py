@@ -44,6 +44,10 @@ class ReleaseVersionError(RuntimeError):
     """Raised when release version data is invalid or inconsistent."""
 
 
+class IndexRequestError(ReleaseVersionError):
+    """The index has not returned the requested release data yet."""
+
+
 @dataclass(frozen=True)
 class Artifact:
     path: Path
@@ -244,10 +248,9 @@ def inspect_artifacts(dist_dir: Path, expected_version: str) -> list[Artifact]:
     return artifacts
 
 
-def _fetch_pypi_files(index: str, project: str, version: str) -> set[str]:
-    encoded_project = urllib.parse.quote(project, safe="")
-    encoded_version = urllib.parse.quote(version, safe="")
-    url = f"https://{INDEX_HOSTS[index]}/pypi/{encoded_project}/{encoded_version}/json"
+def _index_json(index: str, *parts: str) -> dict | None:
+    path = "/".join(urllib.parse.quote(part, safe="") for part in parts)
+    url = f"https://{INDEX_HOSTS[index]}/{path}"
     request = urllib.request.Request(
         url, headers={"User-Agent": "svv-release-workflow"}
     )
@@ -256,20 +259,52 @@ def _fetch_pypi_files(index: str, project: str, version: str) -> set[str]:
             payload = json.load(response)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            return set()
-        raise ReleaseVersionError(
-            f"{index} returned HTTP {exc.code} for {project} {version}"
-        ) from exc
+            return None
+        raise IndexRequestError(f"{url} returned HTTP {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise ReleaseVersionError(
-            f"Unable to query {index} for {project} {version}: {exc}"
-        ) from exc
-    files = payload.get("urls") if isinstance(payload, dict) else None
+        raise IndexRequestError(f"Unable to query {url}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ReleaseVersionError(f"Invalid JSON object from {url}")
+    return payload
+
+
+def _fetch_pypi_files(index: str, project: str, version: str) -> set[str]:
+    payload = _index_json(index, "pypi", project, version, "json")
+    if payload is None:
+        return set()
+    files = payload.get("urls")
     if not isinstance(files, list) or any(
         not isinstance(item, dict) or not isinstance(item.get("filename"), str) for item in files
     ):
         raise ReleaseVersionError(f"Invalid distribution list for {project} {version} on {index}")
     return {item["filename"] for item in files}
+
+
+def _verify_provenance(index: str, artifact: Artifact) -> None:
+    # Keep build and version selection independent of the release verifier.
+    import pypi_attestations as attestations
+
+    name = artifact.path.name
+    data = _index_json(index, "integrity", artifact.project, artifact.version, name, "provenance")
+    if data is None:
+        raise IndexRequestError(f"Missing provenance for {name} on {index}")
+
+    expected = attestations.GitHubPublisher(
+        repository="SimVascular/svVascularize", workflow="pypi.yml", environment=index
+    )
+    try:
+        provenance = attestations.Provenance.model_validate(data)
+        distribution = attestations.Distribution.from_file(artifact.path)
+        for bundle in provenance.attestation_bundles:
+            if bundle.publisher != expected:
+                continue
+            for attestation in bundle.attestations:
+                predicate, _ = attestation.verify(expected, distribution)
+                if predicate == attestations.AttestationType.PYPI_PUBLISH_V1:
+                    return
+    except (ValueError, attestations.AttestationError) as exc:
+        raise ReleaseVersionError(f"Invalid provenance for {name} on {index}: {exc}") from exc
+    raise ReleaseVersionError(f"No matching publish provenance for {name} on {index}")
 
 
 def verify_pypi(
@@ -279,6 +314,7 @@ def verify_pypi(
     index: str = "pypi",
     attempts: int = 12,
     delay: float = 5.0,
+    require_provenance: bool = False,
 ) -> None:
     if attempts < 1:
         raise ReleaseVersionError("PyPI verification attempts must be at least 1")
@@ -287,6 +323,7 @@ def verify_pypi(
     for artifact in artifacts:
         expected[artifact.project].add(artifact.path.name)
 
+    pending = artifacts if require_provenance else []
     last_details = ""
     for attempt in range(1, attempts + 1):
         problems: list[str] = []
@@ -300,7 +337,15 @@ def verify_pypi(
             if missing:
                 problems.append(f"{project} missing: {', '.join(missing)}")
         if not problems:
-            return
+            # Retry delayed index entries without checking signed files twice.
+            try:
+                while pending:
+                    _verify_provenance(index, pending[-1])
+                    pending.pop()
+            except IndexRequestError as exc:
+                problems.append(str(exc))
+            else:
+                return
         last_details = "; ".join(problems)
         if attempt < attempts:
             print(
@@ -311,7 +356,7 @@ def verify_pypi(
             time.sleep(delay)
 
     raise ReleaseVersionError(
-        f"{index} does not contain every expected {expected_version} artifact after "
+        f"Unable to verify every {expected_version} artifact on {index} after "
         f"{attempts} attempts: {last_details}"
     )
 
@@ -354,6 +399,11 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_index.add_argument("--version", required=True)
     verify_index.add_argument("--attempts", type=int, default=12)
     verify_index.add_argument("--delay", type=float, default=5.0)
+    verify_index.add_argument(
+        "--require-provenance",
+        action="store_true",
+        help="Verify each file's publish attestation against the expected GitHub publisher",
+    )
     return parser
 
 
@@ -389,8 +439,10 @@ def main(argv: list[str] | None = None) -> int:
                 index=args.index,
                 attempts=args.attempts,
                 delay=args.delay,
+                require_provenance=args.require_provenance,
             )
-            print(f"Verified all {args.version} release artifacts on {args.index}")
+            checks = "artifacts and provenance" if args.require_provenance else "artifacts"
+            print(f"Verified all {args.version} release {checks} on {args.index}")
         else:  # pragma: no cover - argparse restricts command values
             raise ReleaseVersionError(f"Unsupported command: {args.command}")
     except (OSError, ReleaseVersionError, tarfile.TarError, zipfile.BadZipFile) as exc:
