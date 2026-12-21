@@ -197,7 +197,6 @@ class Domain(object):
                overlap: float = 0.2,
                feature_angle: float = 30,
                progress_callback=None, *,
-               surface_aware: bool = False,
                tangent_angle: float = 15,
                pca_neighbors: int = 40) -> None:
         """
@@ -221,17 +220,15 @@ class Domain(object):
             patches; higher permits more shared points. Default 0.2.
         feature_angle : float, optional
             Maximum angle in degrees between supplied normals or between local
-            tangent planes in surface-aware mode. Default 30.
+            tangent planes when normals are absent. Default 30.
         progress_callback : callable, optional
             Receives the progress fraction, status text and indeterminate flag.
-        surface_aware : bool, optional
-            For points without normals, grow patches along the surface using
-            shortest paths between compatible neighbors. Default False.
         tangent_angle : float, optional
-            Maximum angle in degrees between a surface edge and the tangent
-            plane at each endpoint. Default 15.
+            For points without normals, maximum angle in degrees between an
+            edge and the tangent plane at each endpoint. Default 15.
         pca_neighbors : int, optional
-            Samples per local plane fit, including the center. Default 40.
+            Samples per local plane fit when normals are absent, including
+            the center. Default 40.
 
         Side Effects
         ------------
@@ -241,9 +238,9 @@ class Domain(object):
 
         Notes
         -----
-        - Points without normals use Euclidean neighbors by default. With
-          `surface_aware=True`, PCA guides allocation only. The solver estimates
-          the normals. Small connected regions can yield undersized patches.
+        - Without normals, patches grow along shortest paths between neighbors
+          with compatible tangent planes. PCA guides allocation only. The solver
+          estimates the normals. Small connected regions can yield undersized patches.
         - If normals are provided, the `feature_angle` criterion is enforced and
           duplicate points with incompatible normals are handled by `allocate`.
         - No solving or function assembly happens here; call `solve()` next to fit
@@ -279,7 +276,6 @@ class Domain(object):
                               max_patch_size=max_patch_size,
                               overlap=overlap,
                               feature_angle=feature_angle,
-                              surface_aware=surface_aware,
                               tangent_angle=tangent_angle,
                               pca_neighbors=pca_neighbors,
                               return_indices=True,

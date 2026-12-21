@@ -18,6 +18,7 @@ from .surface_neighbors import surface_graph, surface_patch
 
 
 _ANGLE_SCALE = 180.0 / np.pi
+_ALLOCATION_PROGRESS = "Allocating patches (estimating remaining seeds)..."
 
 
 def _invoke_progress(progress_callback, progress=None, label=None, indeterminate=None):
@@ -48,19 +49,21 @@ def _deduplicate_indices(indices: np.ndarray, unique_inverse: np.ndarray) -> np.
 # [TODO] the allocator needs to be accelerated to handle large point clouds
 def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_size: int = 20,
              overlap: float = 0.2, feature_angle: float = 30, progress_callback=None,
-             return_indices: bool = False, surface_aware: bool = False,
-             tangent_angle: float = 15, pca_neighbors: int = 40) -> list:
+             return_indices: bool = False, tangent_angle: float = 15, pca_neighbors: int = 40) -> list:
     """
-    Create a list of patches from a set of points and normals, if provided, from a point cloud.
+    Partition a point cloud into overlapping surface patches.
+
+    Without supplied normals, grow patches along edges compatible with local
+    tangent planes fitted by PCA. Leave normal estimation to the solver.
 
     Parameters
     ----------
         points : np.ndarray
             A numpy array of shape (n, d) containing the points of the point cloud.
-        normals : np.ndarray
+        normals : np.ndarray, optional
             A numpy array of shape (n, d) containing the normals of the point cloud.
         min_patch_size : int
-            The minimum number of points in a patch.
+            Target minimum number of points in a patch.
         max_patch_size : int
             The maximum number of points in a patch.
         overlap : float
@@ -69,8 +72,6 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
             Maximum angle in degrees between supplied normals or local tangent planes.
         return_indices : bool
             Append the original point indices to each (points, normals) tuple.
-        surface_aware : bool
-            For points without normals, grow patches along a graph of local tangent planes.
         tangent_angle : float
             Maximum angle in degrees between an edge and either tangent plane.
         pca_neighbors : int
@@ -123,7 +124,7 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
             data += (source_indices[indices],)
         patches.append(data)
 
-    if surface_aware and normals is None:
+    if normals is None:
         if not isinstance(max_patch_size, (int, np.integer)) or max_patch_size < 1:
             raise ValueError("max_patch_size must be a positive integer.")
         min_patch_size = min(min_patch_size, max_patch_size)
@@ -143,7 +144,7 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
             available[indices[:int(len(indices) * overlap)]] = False
             if len(indices) < min_patch_size:
                 undersized += 1
-            report((seed + 1) / len(first), "Allocating surface patches...")
+            report((seed + 1) / len(first), _ALLOCATION_PROGRESS)
         if undersized:
             noun = "patch" if undersized == 1 else "patches"
             warnings.warn(f"Found {undersized} surface {noun} with fewer than {min_patch_size} points.",
@@ -153,14 +154,7 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
 
     _, unique_inverse, unique_counts = np.unique(points, axis=0, return_inverse=True, return_counts=True)
     duplicates, duplicate_set = duplicate_map(unique_inverse, unique_counts)
-    has_duplicates = len(duplicates) > 0
-
-    if normals is None:
-        if has_duplicates:
-            print("Warning: Duplicate points found with no normals provided.")
-            print("Removing duplicate points...")
-            print("Done.")
-    elif has_duplicates:
+    if duplicates:
         remove_duplicates = []
         for key in duplicates.keys():
             repeated_indices = duplicates[key]
@@ -213,12 +207,8 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
         progress_start = len(point_set)
         point_idx = point_set.pop()
         indices = neighbor_indices[point_idx, :]
-        if normals is not None:
-            indices = np.asarray(
-                _allocate_angle(point_idx, indices, points[indices, :], normals[indices, :], feature_angle),
-                dtype=np.int64,
-            )
-            indices = _deduplicate_indices(indices, unique_inverse)
+        indices = _allocate_angle(point_idx, indices, points[indices, :], normals[indices, :], feature_angle)
+        indices = _deduplicate_indices(indices, unique_inverse)
         if len(indices) < min_patch_size:
             remaining_points.append(point_idx)
         else:
@@ -236,10 +226,7 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
         estimated_remaining_work = len(remaining_points) + deferred_rate * estimated_main_remaining
         estimated_total_work = processed_main + estimated_main_remaining + estimated_remaining_work
         if estimated_total_work > 0:
-            report(
-                processed_main / estimated_total_work,
-                "Allocating patches (estimating remaining seeds)...",
-            )
+            report(processed_main / estimated_total_work, _ALLOCATION_PROGRESS)
     progress_bar.close()
 
     progress_bar = tqdm.tqdm(
@@ -257,19 +244,13 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
         progress_start = len(remaining_points)
         point_idx = remaining_points.pop()
         indices = neighbor_indices[point_idx, :]
-        if normals is not None:
-            dots = np.dot(normals[point_idx, :], normals[indices, :].T)
-            dots = np.clip(dots, -1, 1)
-            angles = np.arccos(dots) * _ANGLE_SCALE
-            if np.count_nonzero(angles < 180) >= 3:
-                indices = np.asarray(
-                    _allocate_angle(point_idx, indices, points[indices, :], normals[indices, :], feature_angle),
-                    dtype=np.int64,
-                )
-                indices = _deduplicate_indices(indices, unique_inverse)
-            else:
-                indices = _deduplicate_indices(indices, unique_inverse)
-                indices = indices[:3]
+        dots = np.dot(normals[point_idx, :], normals[indices, :].T)
+        angles = np.arccos(np.clip(dots, -1, 1)) * _ANGLE_SCALE
+        if np.count_nonzero(angles < 180) >= 3:
+            indices = _allocate_angle(point_idx, indices, points[indices, :], normals[indices, :], feature_angle)
+            indices = _deduplicate_indices(indices, unique_inverse)
+        else:
+            indices = _deduplicate_indices(indices, unique_inverse)[:3]
         add_patch(indices)
         progress_end = len(remaining_points)
         progress_bar.update(progress_start - progress_end)
