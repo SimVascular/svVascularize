@@ -74,8 +74,14 @@ verifies each [publish attestation](https://docs.pypi.org/attestations/consuming
 against the saved file, repository, workflow and environment. It makes up to
 12 attempts, waiting five seconds between attempts for delayed entries.
 Check the Trusted Publisher and linked source commit on each project's file
-details page against the run summary. The production job rechecks the filenames
-and hashes on PyPI before recording the version, tag and GitHub release.
+details page against the run summary.
+
+For production, `github_release` rechecks both packages on PyPI and confirms
+that `main` still points to the build commit before creating a version commit.
+It changes only `svv/__init__.py` and pushes the commit and its `X.Y.Z` tag
+atomically. If Git rejects either update, neither ref changes. The job creates
+a draft from the tag and publishes it once all 37 asset names and SHA-256
+hashes match the validated manifest.
 
 ### Retire the old credentials once per index
 
@@ -97,6 +103,14 @@ the same checks, revoke the two production tokens on PyPI and delete
 - If verification fails, inspect the publisher identity and the affected file
   on the selected index. Investigate any mismatch before recording a release
   or revoking tokens. Retry a transient index error on the original run.
-- If production upload succeeded but recording the release failed, reconcile
-  the version commit, tag and release assets with that run before starting
-  another release. Never force-push a version change.
+- If PyPI succeeded but `github_release` stopped, choose **Re-run failed jobs**
+  on the original run. This rechecks PyPI without uploading packages again.
+  - If the push was rejected, resolve the rejection first. If `main` advanced
+    before the push, stop and reconcile the published version with the build
+    commit. Never force-push a version change.
+  - If the tag exists, its commit must be in the history of `main`, have the
+    build commit as its only parent and contain exactly the expected version
+    bump. Later commits on `main` do not block recovery.
+  - The job checks existing assets and attaches only missing files. Investigate
+    any unexpected file or hash mismatch against the original `manifest.json`
+    before retrying. The workflow never moves a tag or overwrites an asset.

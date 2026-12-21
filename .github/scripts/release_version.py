@@ -428,7 +428,7 @@ def verify_pypi(
     delay: float = 5.0,
     require_provenance: bool = False,
     manifest_path: Path | None = None,
-) -> None:
+) -> ReleaseManifest:
     artifacts = inspect_artifacts(dist_dir, expected_version)
     manifest = ReleaseManifest.from_artifacts(artifacts)
     if manifest_path is not None:
@@ -441,6 +441,7 @@ def verify_pypi(
         attempts=attempts,
         delay=delay,
     )
+    return manifest
 
 
 def _build_parser() -> argparse.ArgumentParser:

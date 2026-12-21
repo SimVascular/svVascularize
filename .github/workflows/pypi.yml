@@ -19,6 +19,7 @@ on:
     paths:
       - .github/workflows/pypi.yml
       - .github/scripts/**
+      - test/test_github_release.py
       - test/test_release_version.py
       - setup.py
       - pyproject.toml
@@ -96,10 +97,10 @@ jobs:
         name: Install the PyPI attestation verifier
         run: python -m pip install pypi-attestations==0.0.32
 
-      - name: Test release version and artifact validation
+      - name: Test release validation and recording
         run: |
           python -m pip install pytest
-          python -m pytest -q test/test_release_version.py
+          python -m pytest -q test/test_release_version.py test/test_github_release.py
 
       # Referencing a missing environment would create it without protection rules.
       - name: Check deployment restrictions before building
@@ -370,50 +371,13 @@ jobs:
       - *download-distributions
       - *setup-python
 
-      # A retry of just this job can reuse a previous successful verify_upload.
-      - name: Recheck the validated distributions against PyPI before recording the release
-        env:
-          RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
-        run: >-
-          python .github/scripts/release_version.py verify-pypi --index pypi
-          --dist release/dist --manifest release/manifest.json --version "$RELEASE_VERSION"
-
-      - name: Record published version
-        id: version_commit
+      - name: Recheck PyPI, record the version and finish the GitHub release
         env:
           CURRENT_VERSION: ${{ needs.prepare_release.outputs.current_version }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          remote_sha=$(git ls-remote --exit-code origin "refs/heads/$DEFAULT_BRANCH" | cut -f1)
-          if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
-            echo "::error title=Version commit blocked::${DEFAULT_BRANCH} changed after the upload completed. The published files are intact; reconcile ${DEFAULT_BRANCH} with version ${RELEASE_VERSION} before starting another release."
-            exit 1
-          fi
-          python .github/scripts/release_version.py set \
-            --expected-current "$CURRENT_VERSION" \
-            --version "$RELEASE_VERSION"
-          git diff --check -- svv/__init__.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add svv/__init__.py
-          git commit -m "chore: bump version to ${RELEASE_VERSION}"
-          commit_sha=$(git rev-parse HEAD)
-          git push origin "HEAD:refs/heads/${DEFAULT_BRANCH}"
-          echo "sha=$commit_sha" >> "$GITHUB_OUTPUT"
-
-      - name: Create GitHub Release and upload artifacts
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare_release.outputs.release_version }}
-          name: svv ${{ needs.prepare_release.outputs.release_version }}
-          target_commitish: ${{ steps.version_commit.outputs.sha }}
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-          fail_on_unmatched_files: true
-          files: |
-            release/dist/svv-*.whl
-            release/dist/svv-*.tar.gz
-            release/dist/svv_accelerated-*.whl
+          python .github/scripts/github_release.py
