@@ -43,7 +43,8 @@ def _deduplicate_indices(indices: np.ndarray, unique_inverse: np.ndarray) -> np.
 
 # [TODO] the allocator needs to be accelerated to handle large point clouds
 def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_size: int = 20,
-             overlap: float = 0.2, feature_angle: float = 30, progress_callback=None) -> list:
+             overlap: float = 0.2, feature_angle: float = 30, progress_callback=None,
+             return_indices: bool = False) -> list:
     """
     Create a list of patches from a set of points and normals, if provided, from a point cloud.
 
@@ -61,6 +62,8 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
             The maximum percentage of overlap between patches as a value between 0 and 1.
         feature_angle : float
             The maximum angle allowed between point-wise normal vectors
+        return_indices : bool
+            Append the original point indices to each (points, normals) tuple.
     Returns
     -------
         patches : list
@@ -80,12 +83,10 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
     if len(args) == 0:
         print("Error: No data provided.")
         return [None, None]
-    elif len(args) == 1:
-        points = args[0]
-        normals = None
-    else:
-        points = args[0]
-        normals = args[1]
+    points = args[0]
+    normals = args[1] if len(args) > 1 else None
+    source_indices = np.arange(len(points))
+    if normals is not None:
         magnitudes = norm(normals)
         if any_value_double(magnitudes.flatten(), 0.0):
             e = argwhere_value_double(magnitudes.flatten(), 0.0)
@@ -94,6 +95,7 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
             print("Points:\n{}".format(points[e, :]))
             print("Normals:\n{}".format(normals[e, :]))
             indices = argwhere_nonzeros(magnitudes.flatten())
+            source_indices = source_indices[indices]
             points = points[indices, :]
             normals = normals[indices, :]
             magnitudes = norm(normals)
@@ -134,6 +136,7 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
         if len(remove_duplicates) > 0:
             keep_mask = np.ones(points.shape[0], dtype=bool)
             keep_mask[np.unique(np.asarray(remove_duplicates, dtype=np.int64))] = False
+            source_indices = source_indices[keep_mask]
             points = points[keep_mask, :]
             normals = normals[keep_mask, :]
 
@@ -143,8 +146,14 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
     overlap = np.clip(overlap, 0, 1)
     max_patch_size = np.min([max_patch_size, points.shape[0]])
     min_patch_size = np.min([min_patch_size, max_patch_size // 2])
-    patch_points = []
-    patch_normals = []
+    patches = []
+
+    def add_patch(indices):
+        data = (points[indices], None if normals is None else normals[indices])
+        if return_indices:
+            data += (source_indices[indices],)
+        patches.append(data)
+
     point_set = set(np.arange(points.shape[0]).tolist())
     remaining_points = []
     _, neighbor_indices = kdtree.query(points, k=max_patch_size)
@@ -174,11 +183,7 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
         if len(indices) < min_patch_size:
             remaining_points.append(point_idx)
         else:
-            patch_points.append(points[indices, :])
-            if normals is not None:
-                patch_normals.append(normals[indices, :])
-            else:
-                patch_normals.append(None)
+            add_patch(indices)
             point_set = _allocate_patch(indices, overlap, point_set, duplicate_set)
         progress_end = len(point_set)
         consumed_this_seed = progress_start - progress_end
@@ -226,11 +231,7 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
             else:
                 indices = _deduplicate_indices(indices, unique_inverse)
                 indices = indices[:3]
-        patch_points.append(points[indices, :])
-        if normals is not None:
-            patch_normals.append(normals[indices, :])
-        else:
-            patch_normals.append(None)
+        add_patch(indices)
         progress_end = len(remaining_points)
         progress_bar.update(progress_start - progress_end)
         processed_remaining += 1
@@ -241,4 +242,4 @@ def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_
             )
     progress_bar.close()
     report(1.0, "Patch allocation complete", force=True)
-    return list(zip(patch_points, patch_normals))
+    return patches

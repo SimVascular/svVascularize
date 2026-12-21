@@ -259,20 +259,13 @@ class Domain(object):
 
         self.patches = []
         report(0.0, "Preparing domain patches...", force=True)
-        if self.normals is None:
-            patch_data = allocate(self.points,
-                                  min_patch_size=min_patch_size,
-                                  max_patch_size=max_patch_size,
-                                  overlap=overlap,
-                                  feature_angle=feature_angle,
-                                  progress_callback=map_stage(0.0, 0.7))
-        else:
-            patch_data = allocate(self.points, self.normals,
-                                  min_patch_size=min_patch_size,
-                                  max_patch_size=max_patch_size,
-                                  overlap=overlap,
-                                  feature_angle=feature_angle,
-                                  progress_callback=map_stage(0.0, 0.7))
+        patch_data = allocate(self.points, self.normals,
+                              min_patch_size=min_patch_size,
+                              max_patch_size=max_patch_size,
+                              overlap=overlap,
+                              feature_angle=feature_angle,
+                              return_indices=True,
+                              progress_callback=map_stage(0.0, 0.7))
         total_patches = len(patch_data)
         if total_patches == 0:
             report(1.0, "No patches created", force=True)
@@ -280,11 +273,10 @@ class Domain(object):
         update_every = max(1, total_patches // 100)
         for i in trange(total_patches, desc='Creating patches', unit='patch', leave=False,
                         disable=progress_callback is not None):
-            self.patches.append(Patch())
-            if self.normals is None:
-                self.patches[-1].set_data(patch_data[i][0])
-            else:
-                self.patches[-1].set_data(patch_data[i][0], patch_data[i][1])
+            points, normals, indices = patch_data[i]
+            patch = Patch()
+            patch.set_data(points, normals, point_indices=indices)
+            self.patches.append(patch)
             if (i + 1) % update_every == 0 or i + 1 == total_patches:
                 report(
                     0.7 + 0.3 * ((i + 1) / total_patches),
