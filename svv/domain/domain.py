@@ -199,7 +199,7 @@ class Domain(object):
                progress_callback=None, *,
                surface_aware: bool = False,
                tangent_angle: float = 15,
-               pca_neighbors: int = 20) -> None:
+               pca_neighbors: int = 40) -> None:
         """
         Partition input data into spatial patches and initialize Patch objects.
 
@@ -231,7 +231,7 @@ class Domain(object):
             Maximum angle in degrees between a surface edge and the tangent
             plane at each endpoint. Default 15.
         pca_neighbors : int, optional
-            Samples per local plane fit, including the center. Default 20.
+            Samples per local plane fit, including the center. Default 40.
 
         Side Effects
         ------------

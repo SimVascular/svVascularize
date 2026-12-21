@@ -49,7 +49,7 @@ def _deduplicate_indices(indices: np.ndarray, unique_inverse: np.ndarray) -> np.
 def allocate(*args: Tuple[np.ndarray, ...], min_patch_size: int = 10, max_patch_size: int = 20,
              overlap: float = 0.2, feature_angle: float = 30, progress_callback=None,
              return_indices: bool = False, surface_aware: bool = False,
-             tangent_angle: float = 15, pca_neighbors: int = 20) -> list:
+             tangent_angle: float = 15, pca_neighbors: int = 40) -> list:
     """
     Create a list of patches from a set of points and normals, if provided, from a point cloud.
 

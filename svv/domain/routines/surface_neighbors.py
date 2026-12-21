@@ -6,16 +6,16 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 
-def _tangent_planes(offsets, distances):
-    """Fit unsigned normal axes and measure the RMS thickness of each neighborhood."""
-    weights = np.exp(-np.square(distances / distances[:, -1:]))
+def _normal_axes(offsets, distances):
+    """Fit an unsigned normal to each neighborhood by weighted PCA."""
+    # Give the farthest sample about 5% of the center's weight.
+    weights = np.exp(-3 * np.square(distances / distances[:, -1:]))
     weights /= weights.sum(axis=1, keepdims=True)
     center = np.einsum('nk,nkd->nd', weights, offsets)
     centered = offsets - center[:, None, :]
     covariance = centered.transpose(0, 2, 1) @ (weights[:, :, None] * centered)
-    values, vectors = np.linalg.eigh(covariance)
-    variance = np.maximum(values[:, 0], np.finfo(float).eps * values[:, -1])
-    return vectors[:, :, 0], np.sqrt(variance)
+    _, vectors = np.linalg.eigh(covariance)
+    return vectors[:, :, 0]
 
 
 def surface_graph(tree, pca_neighbors, feature_angle, tangent_angle):
@@ -31,23 +31,22 @@ def surface_graph(tree, pca_neighbors, feature_angle, tangent_angle):
 
     distances, indices = tree.query(tree.data, k=min(pca_neighbors, tree.n))
     offsets = tree.data[indices] - tree.data[:, None, :]
-    axes, thickness = _tangent_planes(offsets, distances)
-
-    neighbors = indices[:, 1:]
-    lengths = distances[:, 1:]
-    delta = offsets[:, 1:]
-    other = axes[neighbors]
+    axes = _normal_axes(offsets, distances)
+    other = axes[indices]
     alignment = np.einsum('nd,nkd->nk', axes, other)
-    start = np.einsum('nd,nkd->nk', axes, delta)
-    end = np.einsum('nkd,nkd->nk', other, delta)
-    keep = np.abs(alignment) >= np.cos(np.deg2rad(feature_angle))
-    keep &= np.abs(start) <= lengths * np.sin(np.deg2rad(tangent_angle))
+    start = np.einsum('nd,nkd->nk', axes, offsets)
+    end = np.einsum('nkd,nkd->nk', other, offsets)
+    keep = distances > 0
+    keep &= np.abs(alignment) >= np.cos(np.deg2rad(feature_angle))
+    keep &= np.abs(start) <= distances * np.sin(np.deg2rad(tangent_angle))
 
-    # Curvature gives opposite offsets at the two ends. A jump to a parallel
-    # sheet gives offsets of the same sign, even for a nearly tangent edge.
-    keep &= np.abs(start + np.sign(alignment) * end) <= 2 * thickness[:, None]
+    # After sign alignment, curvature tends to give opposite offsets at the
+    # two ends. Reject unusually large sums to avoid jumping between sheets.
+    residual = start + np.sign(alignment) * end
+    tolerance = np.sqrt(np.finfo(float).eps) * distances[:, -1:]
+    keep &= np.abs(residual) <= residual.std(axis=1, keepdims=True) + tolerance
     rows, cols = np.nonzero(keep)
-    graph = csr_matrix((lengths[rows, cols], (rows, neighbors[rows, cols])),
+    graph = csr_matrix((distances[rows, cols], (rows, indices[rows, cols])),
                        shape=(tree.n, tree.n))
     # Each endpoint must accept the edge in its own tangent plane.
     return graph.minimum(graph.T)
