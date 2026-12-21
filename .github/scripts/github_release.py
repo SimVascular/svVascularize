@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 from release_version import (
     VERSION_FILE_DEFAULT,
     ReleaseManifest,
     ReleaseVersionError,
+    verify_pypi,
     write_version,
 )
 
@@ -123,3 +126,20 @@ def publish_release(commit: str, manifest: ReleaseManifest, dist: Path) -> None:
         raise ReleaseVersionError(f"Tag {version} changed during the GitHub release")
     if release and release["isDraft"]:
         gh("release", "edit", version, "--tag", version, "--verify-tag", "--draft=false")
+
+
+def main() -> None:
+    # A retry of this job can reuse an earlier successful verification job.
+    dist = Path("release/dist")
+    version = os.environ["RELEASE_VERSION"]
+    manifest = verify_pypi(dist, version, index="pypi", manifest_path=dist.parent / "manifest.json")
+    commit = record_version(os.environ["GITHUB_SHA"], os.environ["CURRENT_VERSION"], version)
+    print(f"Verified PyPI release {version}. Git tag points to {commit}.", flush=True)
+    publish_release(commit, manifest, dist)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ReleaseVersionError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"GitHub release stopped: {exc}")
