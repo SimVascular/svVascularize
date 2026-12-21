@@ -252,16 +252,20 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
 
                         <div class="api-method">
                             <div class="api-method-signature">
-                                <code>create(min_patch_size=10, max_patch_size=20, overlap=0.2, feature_angle=30)</code>
+                                <code>create(min_patch_size=10, max_patch_size=20, overlap=0.2, feature_angle=30, progress_callback=None, *, surface_aware=False, tangent_angle=15, pca_neighbors=40)</code>
                             </div>
                             <p>Create patches for the domain. This is the first step in building the implicit function.</p>
                             <div class="api-method-params">
                                 <h4>Parameters</h4>
                                 <ul>
-                                    <li><code>min_patch_size</code> (int, default=10): Minimum number of points required to form a patch.</li>
-                                    <li><code>max_patch_size</code> (int, default=20): Target maximum number of points per patch (nearest-neighbor window).</li>
-                                    <li><code>overlap</code> (float, default=0.2): Fraction [0, 1] controlling allowed overlap of points between patches.</li>
-                                    <li><code>feature_angle</code> (float, default=30): Maximum angle in degrees between point-wise normal vectors for inclusion in the same patch (used only when normals are provided).</li>
+                                    <li><code>min_patch_size</code> sets the target minimum number of points per patch.</li>
+                                    <li><code>max_patch_size</code> limits the number of points per patch.</li>
+                                    <li><code>overlap</code> controls which nearby points can seed another patch.</li>
+                                    <li><code>feature_angle</code> limits the angle in degrees between supplied normals or between local tangent planes in surface-aware mode.</li>
+                                    <li><code>progress_callback</code> receives the progress fraction, status text and indeterminate flag.</li>
+                                    <li><code>surface_aware=True</code> grows patches along the surface when the input has no normals. By default, points without normals use Euclidean distance.</li>
+                                    <li><code>tangent_angle</code> limits the angle in degrees between an edge and the tangent plane at each endpoint.</li>
+                                    <li><code>pca_neighbors</code> sets the sample count for each local plane fit, including the center point.</li>
                                 </ul>
                             </div>
                         </div>
@@ -569,6 +573,19 @@ domain.build(resolution=30)
 print(f"Domain volume: {domain.volume:.2f}")
 print(f"Domain surface area: {domain.area:.2f}")
 print(f"Convexity: {domain.convexity:.3f}")</code></pre>
+                    </div>
+
+                    <div class="api-example">
+                        <h3>Thin Walls Without Supplied Normals</h3>
+                        <p>For closely spaced surfaces, use local tangent planes to select neighbors. The solver still estimates the patch normals.</p>
+                        <pre data-copy><code class="language-python">import numpy as np
+from svv.domain import Domain
+
+points = np.load("points.npy")
+domain = Domain(points)
+domain.create(surface_aware=True)
+domain.solve()</code></pre>
+                        <p>Inspect <code>patch.point_indices</code> when sampling is sparse or uneven. Nearby walls can still be hard to distinguish. If a connected region has too few points, allocation keeps the smaller patch and issues a warning.</p>
                     </div>
 
                     <div class="api-example">
