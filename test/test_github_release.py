@@ -65,3 +65,32 @@ def test_retry_rejects_an_unrelated_tag(repository, conflict):
     git("switch", "--detach", repository)
     with pytest.raises(release.ReleaseVersionError, match="1.2.4"):
         release.record_version(repository, "1.2.3", "1.2.4")
+
+
+def test_resume_draft_checks_hashes_before_uploading_only_missing_assets(monkeypatch):
+    manifest = release.ReleaseManifest(
+        "1.2.4", {"svv": {"base.whl": "a" * 64}, "svv-accelerated": {"accel.whl": "b" * 64}}
+    )
+    existing = {"name": "base.whl", "digest": "sha256:" + "c" * 64}
+    assets = {"totalCount": 1, "nodes": [existing]}
+    draft = {"isDraft": True, "isPrerelease": False, "releaseAssets": assets}
+    monkeypatch.setattr(release, "get_release", lambda tag: draft)
+    monkeypatch.setattr(release, "remote_refs", lambda tag: ("tip", "commit"))
+    writes = []
+
+    def gh(*args):
+        writes.append(args)
+        if args[:2] == ("release", "upload"):
+            assets["nodes"].append({"name": "accel.whl", "digest": "sha256:" + "b" * 64})
+            assets["totalCount"] += 1
+
+    monkeypatch.setattr(release, "gh", gh)
+    with pytest.raises(release.ReleaseVersionError, match="base.whl"):
+        release.publish_release("commit", manifest, Path("dist"))
+    assert not writes
+
+    existing["digest"] = "sha256:" + "a" * 64
+    release.publish_release("commit", manifest, Path("dist"))
+    assert writes[0] == ("release", "upload", "1.2.4", str(Path("dist/accel.whl")))
+    assert writes[1][:3] == ("release", "edit", "1.2.4")
+    assert "--draft=false" in writes[1]
