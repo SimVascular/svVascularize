@@ -155,6 +155,7 @@ class Domain(object):
         elif len(args) == 1:
             if isinstance(args[0], np.ndarray):
                 self.points = args[0]
+                self.normals = None
                 self.n = self.points.shape[0]
                 self.d = self.points.shape[1]
             elif 'pyvista' in str(args[0].__class__):
@@ -195,7 +196,10 @@ class Domain(object):
                max_patch_size: int = 20,
                overlap: float = 0.2,
                feature_angle: float = 30,
-               progress_callback=None) -> None:
+               progress_callback=None, *,
+               surface_aware: bool = False,
+               tangent_angle: float = 15,
+               pca_neighbors: int = 20) -> None:
         """
         Partition input data into spatial patches and initialize Patch objects.
 
@@ -209,16 +213,25 @@ class Domain(object):
         Parameters
         ----------
         min_patch_size : int, optional
-            Minimum number of points required to form a patch. Default 10.
+            Target minimum number of points per patch. Default 10.
         max_patch_size : int, optional
             Target maximum points per patch (nearest‑neighbor window). Default 20.
         overlap : float, optional
             Fraction [0, 1] controlling allowed overlap of point indices between
             patches; higher permits more shared points. Default 0.2.
         feature_angle : float, optional
-            Maximum allowed angle in degrees between point‑wise normal vectors
-            for inclusion in the same patch as the seed point. Used only when
-            normals are provided. Default 30.
+            Maximum angle in degrees between supplied normals or between local
+            tangent planes in surface-aware mode. Default 30.
+        progress_callback : callable, optional
+            Receives the progress fraction, status text and indeterminate flag.
+        surface_aware : bool, optional
+            For points without normals, grow patches along the surface using
+            shortest paths between compatible neighbors. Default False.
+        tangent_angle : float, optional
+            Maximum angle in degrees between a surface edge and the tangent
+            plane at each endpoint. Default 15.
+        pca_neighbors : int, optional
+            Samples per local plane fit, including the center. Default 20.
 
         Side Effects
         ------------
@@ -228,7 +241,9 @@ class Domain(object):
 
         Notes
         -----
-        - If `self.normals` is None, patches are created using spatial proximity only.
+        - Points without normals use Euclidean neighbors by default. With
+          `surface_aware=True`, PCA guides allocation only. The solver estimates
+          the normals. Small connected regions can yield undersized patches.
         - If normals are provided, the `feature_angle` criterion is enforced and
           duplicate points with incompatible normals are handled by `allocate`.
         - No solving or function assembly happens here; call `solve()` next to fit
@@ -264,6 +279,9 @@ class Domain(object):
                               max_patch_size=max_patch_size,
                               overlap=overlap,
                               feature_angle=feature_angle,
+                              surface_aware=surface_aware,
+                              tangent_angle=tangent_angle,
+                              pca_neighbors=pca_neighbors,
                               return_indices=True,
                               progress_callback=map_stage(0.0, 0.7))
         total_patches = len(patch_data)
