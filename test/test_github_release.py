@@ -39,3 +39,29 @@ def test_rejected_tag_leaves_both_remote_refs_unchanged(repository):
     with pytest.raises(subprocess.CalledProcessError, match="push"):
         release.record_version(repository, "1.2.3", "1.2.4")
     assert git("ls-remote", "--refs", "origin") == f"{repository}\trefs/heads/main"
+
+
+def test_retry_reuses_the_version_commit_after_main_advances(repository):
+    commit = release.record_version(repository, "1.2.3", "1.2.4")
+    assert git("ls-remote", "origin", "refs/tags/1.2.4").split()[0] == commit
+    git("commit", "--allow-empty", "-m", "Subsequent work")
+    git("push", "origin", "main")
+    git("switch", "--detach", repository)
+    before = git("ls-remote", "--refs", "origin")
+    assert release.record_version(repository, "1.2.3", "1.2.4") == commit
+    assert git("ls-remote", "--refs", "origin") == before
+
+
+@pytest.mark.parametrize("conflict", ["wrong parent", "extra change", "off main"])
+def test_retry_rejects_an_unrelated_tag(repository, conflict):
+    if conflict == "wrong parent":
+        git("commit", "--allow-empty", "-m", "Different parent")
+    extra = "# Other changes\n" if conflict == "extra change" else ""
+    Path("svv/__init__.py").write_text('__version__ = "1.2.4"\n' + extra)
+    git("commit", "-am", "Conflicting release")
+    git("push", "origin", "HEAD:refs/tags/1.2.4")
+    if conflict != "off main":
+        git("push", "origin", "main")
+    git("switch", "--detach", repository)
+    with pytest.raises(release.ReleaseVersionError, match="1.2.4"):
+        release.record_version(repository, "1.2.3", "1.2.4")
