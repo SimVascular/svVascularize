@@ -77,7 +77,8 @@ def triangulate(curve, verbose=False, **kwargs):
         An array of vertex indices for the triangular mesh.
     """
     mesh = curve.delaunay_2d(**kwargs)
-    mesh = remesh.remesh_surface(mesh)
+    # The open edges bound the planar region. Closing them can erase the mesh.
+    mesh = remesh.remesh_surface(mesh, autofix=False)
     nodes = mesh.points
     vertices = mesh.faces.reshape(-1, 4)[:, 1:]
     return mesh, nodes, vertices
