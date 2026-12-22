@@ -607,28 +607,28 @@ class Domain(object):
             print("Mask for entire row! {}".format(np.argwhere(np.all(inds_mask.mask, axis=1))))
             print("Point: ", points[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten(), :])
             print("Inds: ", inds[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten() ,:])
-        points_1 = points[:, np.newaxis, np.newaxis, np.newaxis, np.newaxis, np.newaxis, :]
-        points_2 = points[:, np.newaxis, np.newaxis, np.newaxis, np.newaxis, :]
-        diff = points_1 - self.PTS[inds.ravel()].reshape(inds.shape + tuple(list(self.PTS.shape)[1:]))
+        # Broadcast each query over its selected patches and their sample points.
+        queries = points.reshape((len(points), 1) + self.C.shape[1:])
+        diff = queries[:, :, None] - self.PTS[inds]
         diff_2 = np.nansum(np.square(diff), axis=-1)
         if show:
             print("Diff: ", diff)
             print("Diff^2: ", diff_2)
         # A Value
-        value = np.nansum(self.A[inds.ravel()].reshape(inds.shape + tuple(list(self.A.shape)[1:])) * np.power(diff_2, (3 / 2)), axis=2)
+        value = np.nansum(self.A[inds] * np.power(diff_2, 3 / 2), axis=2)
         if show:
             print("A Value: ", value)
         # B Value
-        value += np.nansum(3 * np.nansum(-(self.B[inds.ravel()].reshape(inds.shape + tuple(list(self.B.shape)[1:])))
-                                         * diff, axis=-1) * np.power(diff_2, (3 / 2 - 1)), axis=2)
+        projection = np.nansum(-self.B[inds] * diff, axis=-1)
+        value += np.nansum(3 * projection * np.power(diff_2, 3 / 2 - 1), axis=2)
         if show:
             print("A + B Value: ", value)
         # C Value
-        value += np.nansum(self.C[inds.ravel()].reshape(inds.shape + tuple(list(self.C.shape)[1:])) * points_2, axis=-1)
+        value += np.nansum(self.C[inds] * queries, axis=-1)
         if show:
             print("A + B + C Value: ", value)
         # D Value
-        value += self.D[inds.ravel()].reshape(inds.shape + tuple(list(self.D.shape)[1:]))
+        value += self.D[inds]
         value = value.reshape(inds.shape)
         if show:
             print("A + B + C + D Value: ", value)
