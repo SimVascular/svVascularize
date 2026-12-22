@@ -12,6 +12,7 @@ from svv.domain.routines.boolean import boolean
 # from svtoolkit.tree.utils.KDTreeManager import KDTreeManager
 from svv.tree.utils.TreeManager import KDTreeManager, USearchTree
 from time import perf_counter
+from typing import Optional
 from tqdm import trange, tqdm
 from sklearn.neighbors import BallTree
 import random
@@ -197,7 +198,7 @@ class Domain(object):
                feature_angle: float = 30,
                progress_callback=None, *,
                tangent_angle: float = 15,
-               pca_neighbors: int = 40) -> None:
+               pca_neighbors: Optional[int] = None) -> None:
         """
         Partition input data into spatial patches and initialize Patch objects.
 
@@ -227,7 +228,7 @@ class Domain(object):
             edge and the tangent plane at each endpoint. Default 15.
         pca_neighbors : int, optional
             Samples per local plane fit when normals are absent, including
-            the center. Default 40.
+            the center. Defaults to the larger of 40 and the point dimension.
 
         Side Effects
         ------------
@@ -270,6 +271,8 @@ class Domain(object):
 
         self.patches = []
         report(0.0, "Preparing domain patches...", force=True)
+        if pca_neighbors is None:
+            pca_neighbors = max(40, self.d)
         patch_data = allocate(self.points, self.normals,
                               min_patch_size=min_patch_size,
                               max_patch_size=max_patch_size,
