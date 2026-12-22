@@ -3,6 +3,7 @@ import pyvista as pv
 from scipy.spatial import cKDTree
 from svv.domain.patch import Patch, _prepare_queries
 from svv.domain.routines.allocate import allocate
+from svv.domain.routines.orient import orient_patches
 from svv.domain.routines.discretize import contour
 from svv.domain.io.read import read
 from svv.domain.routines.tetrahedralize import tetrahedralize, triangulate
@@ -49,6 +50,8 @@ class Domain(object):
         self.patches = []
         self.functions = []
         self.function_tree = None
+        self._patch_depths = None
+        self._layer_trees = []
         self._composite_operation = None
         self._composite_operands = None
         self.points = None
@@ -318,6 +321,9 @@ class Domain(object):
         -----
         This step computes per‑patch coefficients used later by `build()` to
         assemble the global implicit function and fast‑evaluation arrays.
+        Without supplied normals, shared point indices align patch signs.
+        On closed surfaces, normals point out of the material, including
+        into cavities. Open surfaces have no unique outward direction.
         """
         total_patches = len(self.patches)
         if total_patches == 0:
@@ -334,6 +340,9 @@ class Domain(object):
                     f"Solving patches ({i + 1}/{total_patches})...",
                     None,
                 )
+        self._patch_depths = None
+        if self.normals is None:
+            self._patch_depths = orient_patches(self.points, self.patches)
         _invoke_progress(progress_callback, 1.0, "Domain solve complete", None)
         return None
 
@@ -402,7 +411,7 @@ class Domain(object):
                         firsts.append(pts[np.argmax(valid)])
                 if len(firsts) == 0:
                     raise ValueError("Loaded domain lacks valid PTS to rebuild function_tree.")
-                self.function_tree = cKDTree(np.asarray(firsts))
+                self._build_function_tree(np.asarray(firsts))
             if self.random_generator is None:
                 self.set_random_generator()
             report(0.35, "Cached evaluator ready")
@@ -438,7 +447,7 @@ class Domain(object):
             functions.append(func)
             if (i + 1) % update_every == 0 or i + 1 == total_patches:
                 report(0.4 * ((i + 1) / total_patches), f"Building patch functions ({i + 1}/{total_patches})...")
-        self.function_tree = cKDTree(np.array(firsts))
+        self._build_function_tree(np.array(firsts))
         self.functions = functions
 
         # Pad the sample axis. Each point or vector has one coordinate axis.
@@ -474,6 +483,15 @@ class Domain(object):
     def __call__(self, points, **kwargs):
         """Evaluate points of shape (..., d) and return values of shape (..., 1)."""
         return self.evaluate_fast(points, **kwargs)
+
+    def _build_function_tree(self, firsts):
+        """Index each nesting level separately when a domain has cavities."""
+        self.function_tree = cKDTree(firsts)
+        self._layer_trees = []
+        if self._patch_depths is not None:
+            for depth in np.unique(self._patch_depths):
+                ids = np.flatnonzero(self._patch_depths == depth)
+                self._layer_trees.append((cKDTree(firsts[ids]), ids))
 
     def _build_composite_function_tree(self):
         """Build a representative-point index for a composite domain."""
@@ -561,82 +579,61 @@ class Domain(object):
         points, output_shape = _prepare_queries(points, self.d)
         if not len(points):
             return np.empty(output_shape)
-        dists, indices_first = self.function_tree.query(points, k=1)
-        dists_first = dists.reshape(-1, 1)[:, -1].flatten()
-        indices = self.function_tree.query_ball_point(points, dists_first + tolerance * dists_first)
+        # A nearby patch center can lie on the opposite side of a thin wall.
+        # Intersect with cavity exteriors and union with solids inside them.
+        layers = self._layer_trees or [(self.function_tree, None)]
+        values = self._evaluate_layer(points, *layers[0], tolerance, show)
+        for depth, (tree, ids) in enumerate(layers[1:], start=1):
+            layer = self._evaluate_layer(points, tree, ids, tolerance, show)
+            combine = np.maximum if depth % 2 else np.minimum
+            values = combine(values, layer)
         if normalize:
-            normalize_scale = np.linalg.norm(np.max(self.points, axis=0) - np.min(self.points, axis=0))
-        else:
-            normalize_scale = 1
+            values /= np.linalg.norm(np.ptp(self.points, axis=0))
+        return np.tanh(values).reshape(output_shape)
+
+    def _evaluate_layer(self, points, tree, ids, tolerance, show):
+        """Evaluate the nearest patch, taking the maximum across ties."""
+        dists, nearest = tree.query(points)
+        indices = tree.query_ball_point(points, dists + tolerance * dists)
+        for i, neighbors in enumerate(indices):
+            if not neighbors:
+                neighbors.append(nearest[i])
+        # A query at a shell's center can tie every patch. Only expand ties.
+        counts = np.fromiter(map(len, indices), dtype=np.intp)
+        inds = np.concatenate(indices)
+        if ids is not None:
+            inds = ids[inds]
         if show:
             print("Points: ", points)
-            print("Indices: ", indices)
+            print("Indices: ", inds)
             print("Distances: ", dists)
-            print("First Indices: ", indices_first)
-            print("First Distances: ", dists_first)
-        indices_shape = np.array([len(indices[i]) for i in range(len(indices))])
-        inds = np.full((len(indices), indices_shape.max()), -1)
-        if show:
-            print("Indices Shape: ", indices_shape)
-            print("Inds Shape: ", inds.shape)
-        for i in range(len(indices)):
-            if len(indices[i]) == 0:
-                inds[i, 0] = indices_first[i]
-            else:
-                inds[i, :len(indices[i])] = indices[i]
-            #elif isinstance(indices_first[i], np.int64):
-            #    print("Fallback indices found for point {} -> {}".format(i, points[i, :]))
-            #    inds[i, 0] = indices_first[i]
-            #else:
-            #    print("No indices found for point {} -> {}".format(i, points[i, :]))
-        inds_mask = np.ma.masked_array(inds, mask=(inds == -1))
-        if np.any(np.all(inds_mask.mask, axis=1)):
-            print("Mask for entire row! {}".format(np.argwhere(np.all(inds_mask.mask, axis=1))))
-            print("Point: ", points[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten(), :])
-            print("Inds: ", inds[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten() ,:])
-        # Broadcast each query over its selected patches and their sample points.
-        diff = points[:, None, None, :] - self.PTS[inds]
+        points = np.repeat(points, counts, axis=0)
+        diff = points[:, None, :] - self.PTS[inds]
         diff_2 = np.nansum(np.square(diff), axis=-1)
         if show:
             print("Diff: ", diff)
             print("Diff^2: ", diff_2)
         # A Value
-        value = np.nansum(self.A[inds] * np.power(diff_2, 3 / 2), axis=2)
+        value = np.nansum(self.A[inds] * np.power(diff_2, 3 / 2), axis=1)
         if show:
             print("A Value: ", value)
         # B Value
         projection = np.nansum(-self.B[inds] * diff, axis=-1)
-        value += np.nansum(3 * projection * np.power(diff_2, 3 / 2 - 1), axis=2)
+        value += np.nansum(3 * projection * np.power(diff_2, 3 / 2 - 1), axis=1)
         if show:
             print("A + B Value: ", value)
         # C Value
-        value += np.nansum(self.C[inds] * points[:, None, :], axis=-1)
+        value += np.nansum(self.C[inds] * points, axis=-1)
         if show:
             print("A + B + C Value: ", value)
         # D Value
         value += self.D[inds]
         if show:
             print("A + B + C + D Value: ", value)
-        if show:
-            print("Values: ", value)
-        if np.any(np.all(np.isnan(value), axis=1)):
-            raise ValueError("Pre-mask All values are NaN in rows {}".format(np.argwhere(np.all(np.isnan(value), axis=1)).flatten()))
-        value[inds_mask.mask] = np.nan
-        if np.any(np.all(np.isnan(value), axis=1)):
-            raise ValueError("All values are NaN in rows {}".format(np.argwhere(np.all(np.isnan(value), axis=1)).flatten()))
-        sign = np.sign(np.nanmax(value, axis=1)).reshape(-1, 1)
-        bools = np.isclose(value, 0)
-        weights = np.ones(value.shape)
-        weights[bools] = np.inf
-        weights[~bools] = 1 / np.abs(value[~bools])
-        weights = weights.reshape(value.shape)
-        signs = np.sign(value)
-        value[signs != sign] = np.nan
-        values = np.zeros((points.shape[0], 1))
-        values[sign.ravel() > 0, 0] = np.nanmax(value[sign.ravel() > 0, :], axis=1)
-        values[sign.ravel() <= 0, 0] = np.nanmin(np.abs(value[sign.ravel() <= 0, :]), axis=1)
-        values = np.tanh(sign.ravel() * np.sqrt(np.sum(np.square(values), axis=1)) / normalize_scale)
-        return values.reshape(output_shape)
+        values = np.fmax.reduceat(value, np.cumsum(counts) - counts)
+        if np.isnan(values).any():
+            raise ValueError("All values are NaN in rows {}".format(np.flatnonzero(np.isnan(values))))
+        return values
 
     def evaluate(self, points, k=1, normalize=True, tolerance=np.finfo(float).eps * 10, layer=None, show=False):
         """
@@ -647,8 +644,8 @@ class Domain(object):
         :param tolerance:
         :return:
         """
-        # Loaded domains have coefficients but no patch functions until build().
-        if not self.functions:
+        # Use the same layer composition for nested and reloaded domains.
+        if not self.functions or self._layer_trees:
             return self.evaluate_fast(
                 points, k=k, normalize=normalize, tolerance=tolerance, show=show
             )
