@@ -43,7 +43,7 @@ def _ensure_ext(path: Union[str, os.PathLike]) -> str:
 def _compute_firsts_from_pts(PTS: np.ndarray) -> np.ndarray:
     """
     Derive representative points ("firsts") for each patch from padded PTS.
-    PTS has singleton grid axes between the sample and coordinate axes.
+    Older files include singleton grid axes between samples and coordinates.
     """
     n_patches = PTS.shape[0]
     d = PTS.shape[-1]
@@ -104,78 +104,51 @@ def write_dmn(domain, path: Union[str, os.PathLike], include_boundary: bool = Fa
 
     out_path = _ensure_ext(path)
 
-    # Core arrays for fast evaluation
-    A = np.asarray(domain.A)
-    B = np.asarray(domain.B)
-    C = np.asarray(domain.C)
-    D = np.asarray(domain.D)
-    PTS = np.asarray(domain.PTS)
-
-    # Representative points to rebuild the function k-d tree
-    firsts = _compute_firsts_from_pts(PTS)
+    # Preserve the 2D and 3D file layout for older readers.
+    n_patches, max_pts = domain.PTS.shape[:2]
+    d = domain.d
+    grid = (1,) * d if d in (2, 3) else ()
+    patch_shape = (n_patches,) + grid
+    sample_shape = (n_patches, max_pts) + grid
 
     # Base metadata
     meta = {
         "format": DMN_FORMAT,
-        "dims": int(domain.points.shape[1]),
+        "dims": int(d),
         "has_normals": bool(domain.normals is not None),
         "random_seed": None if domain.random_seed is None else int(domain.random_seed),
         "characteristic_length": None if domain.characteristic_length is None else float(domain.characteristic_length),
         "convexity": None if domain.convexity is None else float(domain.convexity),
         "has_patch_normals": False,
     }
-    meta_json = json.dumps(meta)
-
 
     arrays = {
-        "__meta__": np.frombuffer(meta_json.encode("utf-8"), dtype=np.uint8),
         "points": np.asarray(domain.points, dtype=np.float64),
         "normals": np.asarray(domain.normals, dtype=np.float64) if domain.normals is not None else np.empty((0, 0)),
-        "A": A,
-        "B": B,
-        "C": C,
-        "D": D,
-        "PTS": PTS,
-        "firsts": firsts,
+        "A": domain.A.reshape(sample_shape),
+        "B": domain.B.reshape(sample_shape + (d,)),
+        "C": domain.C.reshape(patch_shape + (d,)),
+        "D": domain.D.reshape(patch_shape),
+        "PTS": domain.PTS.reshape(sample_shape + (d,)),
+        "firsts": _compute_firsts_from_pts(domain.PTS),
     }
 
-    # Optional: per-patch normals padded like PTS
-    if include_patch_normals:
-        patch_normals = []
-        have_any = False
-        # Prefer normals attached to built functions
-        funcs = getattr(domain, 'functions', None)
-        if funcs is not None and len(funcs) == A.shape[0]:
-            for i, f in enumerate(funcs):
-                nrm = getattr(f, 'normals', None)
-                if isinstance(nrm, np.ndarray) and nrm.ndim == 2 and nrm.shape[1] == domain.points.shape[1]:
-                    have_any = True
-                    patch_normals.append(nrm)
-                else:
-                    patch_normals.append(None)
-        else:
-            # Fall back to patch objects if available
-            patches = getattr(domain, 'patches', None)
-            if patches is not None and len(patches) == A.shape[0]:
-                for p in patches:
-                    nrm = getattr(p, 'normals', None)
-                    if isinstance(nrm, np.ndarray) and nrm.ndim == 2 and nrm.shape[1] == domain.points.shape[1]:
-                        have_any = True
-                        patch_normals.append(nrm)
-                    else:
-                        patch_normals.append(None)
-        if have_any and len(patch_normals) == A.shape[0]:
-            max_pts = PTS.shape[1]
-            d = domain.points.shape[1]
-            PNORMALS = np.full((A.shape[0], max_pts, d), np.nan)
-            for i in range(A.shape[0]):
-                if isinstance(patch_normals[i], np.ndarray):
-                    n_i = min(max_pts, patch_normals[i].shape[0])
-                    PNORMALS[i, :n_i] = patch_normals[i][:n_i]
-            arrays["PNORMALS"] = PNORMALS.reshape(PTS.shape)
+    # Prefer solved normals, then fall back to patches restored from a file.
+    sources = domain.functions if len(domain.functions) == n_patches else domain.patches
+    if include_patch_normals and len(sources) == n_patches:
+        patch_normals = None
+        for i, source in enumerate(sources):
+            normals = getattr(source, "normals", None)
+            if not isinstance(normals, np.ndarray) or normals.ndim != 2 or normals.shape[1] != d:
+                continue
+            if patch_normals is None:
+                patch_normals = np.full((n_patches, max_pts, d), np.nan)
+            patch_normals[i, :len(normals)] = normals[:max_pts]
+        if patch_normals is not None:
+            arrays["PNORMALS"] = patch_normals.reshape(arrays["PTS"].shape)
             meta["has_patch_normals"] = True
-            meta_json = json.dumps(meta)
-            arrays["__meta__"] = np.frombuffer(meta_json.encode("utf-8"), dtype=np.uint8)
+
+    arrays["__meta__"] = np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8)
 
     # Optional boundary
     if include_boundary and getattr(domain, "boundary", None) is not None:
@@ -278,12 +251,15 @@ def read_dmn(path: Union[str, os.PathLike]):
 
     dom = Domain(points, normals) if normals is not None else Domain(points)
 
-    # Preserve the grid axes used by the fast evaluator.
-    dom.A = np.asarray(data["A"])
-    dom.B = np.asarray(data["B"])
-    dom.C = np.asarray(data["C"])
-    dom.D = np.asarray(data["D"])
-    dom.PTS = np.asarray(data["PTS"])
+    # Strip any legacy grid axes without squeezing single patches or samples.
+    pts = data["PTS"]
+    n_patches, max_pts = pts.shape[:2]
+    d = dom.d
+    dom.PTS = pts.reshape(n_patches, max_pts, d)
+    dom.A = data["A"].reshape(n_patches, max_pts)
+    dom.B = data["B"].reshape(dom.PTS.shape)
+    dom.C = data["C"].reshape(n_patches, d)
+    dom.D = data["D"].reshape(n_patches)
 
     # Rebuild function k-d tree from representative points
     firsts = np.asarray(data["firsts"], dtype=np.float64)
@@ -305,12 +281,11 @@ def read_dmn(path: Union[str, os.PathLike]):
         # Reconstruct patches from stored PTS (and patch normals if available) and parameter arrays so that callers
         # can invoke Domain.build() again if desired.
         try:
-            n_patches = dom.PTS.shape[0]
             dom.patches = []
-            d = points.shape[1]
             patch_normals = data.get("PNORMALS")
-            for i in range(n_patches):
-                pts_i = dom.PTS[i].reshape(-1, d)
+            if patch_normals is not None:
+                patch_normals = patch_normals.reshape(dom.PTS.shape)
+            for i, pts_i in enumerate(dom.PTS):
                 valid_mask = np.any(~np.isnan(pts_i), axis=1)
                 n_i = int(valid_mask.sum())
                 if n_i == 0:
@@ -319,7 +294,7 @@ def read_dmn(path: Union[str, os.PathLike]):
                 # Per-patch normals if present
                 norms_trim = None
                 if patch_normals is not None:
-                    pn_i = np.asarray(patch_normals[i], dtype=np.float64).reshape(-1, d)
+                    pn_i = np.asarray(patch_normals[i], dtype=np.float64)
                     valid_n = np.any(~np.isnan(pn_i), axis=1)
                     if int(valid_n.sum()) >= n_i:
                         norms_trim = pn_i[valid_n][:n_i]
@@ -328,10 +303,7 @@ def read_dmn(path: Union[str, os.PathLike]):
                     [dom.A[i, :n_i], dom.B[i, :n_i], dom.C[i], dom.D[i]], axis=None
                 )
                 p = Patch()
-                if norms_trim is not None:
-                    p.set_data(pts_trim, norms_trim, create_kernel=False)
-                else:
-                    p.set_data(pts_trim, create_kernel=False)
+                p.set_data(pts_trim, norms_trim, create_kernel=False)
                 p.constants = constants
                 dom.patches.append(p)
         except Exception:
