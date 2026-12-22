@@ -150,31 +150,30 @@ class Domain(object):
         Set the data for the domain from point-wise data
         or a PyVista object.
         """
-        if len(args) == 0:
+        if not args:
             raise ValueError("No data provided.")
-        elif len(args) == 1:
-            if isinstance(args[0], np.ndarray):
-                self.points = args[0]
-                self.normals = None
-                self.n = self.points.shape[0]
-                self.d = self.points.shape[1]
-            elif 'pyvista' in str(args[0].__class__):
-                boundary = args[0]
-                if isinstance(boundary, pv.UnstructuredGrid):
-                    boundary = boundary.extract_surface()
-                points, normals, n, d = read(boundary, **kwargs)
-                self.original_boundary = boundary.copy(deep=True)
-                self.points = points
-                self.normals = normals
-                self.n = n
-                self.d = d
-        elif len(args) == 2:
-            self.points = args[0]
-            self.normals = args[1]
-            self.n = self.points.shape[0]
-            self.d = self.points.shape[1]
-        else:
+        if len(args) > 2:
             raise ValueError("Too many arguments.")
+        if len(args) == 1 and isinstance(args[0], pv.DataSet):
+            boundary = args[0]
+            if isinstance(boundary, pv.UnstructuredGrid):
+                boundary = boundary.extract_surface()
+            self.points, self.normals, self.n, self.d = read(boundary, **kwargs)
+            self.original_boundary = boundary.copy(deep=True)
+            return None
+
+        points = np.asarray(args[0], dtype=np.float64)
+        if points.ndim != 2 or points.shape[1] < 2:
+            raise ValueError("Expected points of shape (n, d) with d >= 2.")
+        normals = None
+        if len(args) == 2 and args[1] is not None:
+            normals = np.asarray(args[1], dtype=np.float64)
+            if normals.shape != points.shape:
+                raise ValueError("Normals must have the same shape as points.")
+        self.points = points
+        self.normals = normals
+        self.n, self.d = points.shape
+        self.original_boundary = None
         return None
 
     def set_random_seed(self, seed):
