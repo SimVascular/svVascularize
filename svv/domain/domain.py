@@ -50,6 +50,8 @@ class Domain(object):
         self.patches = []
         self.functions = []
         self.function_tree = None
+        self._patch_depths = None
+        self._layer_trees = []
         self._composite_operation = None
         self._composite_operands = None
         self.points = None
@@ -335,8 +337,9 @@ class Domain(object):
                     f"Solving patches ({i + 1}/{total_patches})...",
                     None,
                 )
+        self._patch_depths = None
         if self.normals is None:
-            orient_patches(self.points, self.patches)
+            self._patch_depths = orient_patches(self.points, self.patches)
         _invoke_progress(progress_callback, 1.0, "Domain solve complete", None)
         return None
 
@@ -405,7 +408,7 @@ class Domain(object):
                         firsts.append(pts[np.argmax(valid)])
                 if len(firsts) == 0:
                     raise ValueError("Loaded domain lacks valid PTS to rebuild function_tree.")
-                self.function_tree = cKDTree(np.asarray(firsts))
+                self._build_function_tree(np.asarray(firsts))
             if self.random_generator is None:
                 self.set_random_generator()
             report(0.35, "Cached evaluator ready")
@@ -441,7 +444,7 @@ class Domain(object):
             functions.append(func)
             if (i + 1) % update_every == 0 or i + 1 == total_patches:
                 report(0.4 * ((i + 1) / total_patches), f"Building patch functions ({i + 1}/{total_patches})...")
-        self.function_tree = cKDTree(np.array(firsts))
+        self._build_function_tree(np.array(firsts))
         self.functions = functions
 
         # Pad the sample axis. Each point or vector has one coordinate axis.
@@ -477,6 +480,15 @@ class Domain(object):
     def __call__(self, points, **kwargs):
         """Evaluate points of shape (..., d) and return values of shape (..., 1)."""
         return self.evaluate_fast(points, **kwargs)
+
+    def _build_function_tree(self, firsts):
+        """Index each nesting level separately when a domain has cavities."""
+        self.function_tree = cKDTree(firsts)
+        self._layer_trees = []
+        if self._patch_depths is not None:
+            for depth in np.unique(self._patch_depths):
+                ids = np.flatnonzero(self._patch_depths == depth)
+                self._layer_trees.append((cKDTree(firsts[ids]), ids))
 
     def _build_composite_function_tree(self):
         """Build a representative-point index for a composite domain."""
@@ -564,12 +576,19 @@ class Domain(object):
         points, output_shape = _prepare_queries(points, self.d)
         if not len(points):
             return np.empty(output_shape)
-        values = self._evaluate_layer(points, self.function_tree, tolerance, show)
+        # A nearby patch center can lie on the opposite side of a thin wall.
+        # Intersect with cavity exteriors and union with solids inside them.
+        layers = self._layer_trees or [(self.function_tree, None)]
+        values = self._evaluate_layer(points, *layers[0], tolerance, show)
+        for depth, (tree, ids) in enumerate(layers[1:], start=1):
+            layer = self._evaluate_layer(points, tree, ids, tolerance, show)
+            combine = np.maximum if depth % 2 else np.minimum
+            values = combine(values, layer)
         if normalize:
             values /= np.linalg.norm(np.ptp(self.points, axis=0))
         return np.tanh(values).reshape(output_shape)
 
-    def _evaluate_layer(self, points, tree, tolerance, show):
+    def _evaluate_layer(self, points, tree, ids, tolerance, show):
         """Evaluate the nearest patch, taking the maximum across ties."""
         dists, nearest = tree.query(points)
         indices = tree.query_ball_point(points, dists + tolerance * dists)
@@ -579,6 +598,8 @@ class Domain(object):
         # A query at a shell's center can tie every patch. Only expand ties.
         counts = np.fromiter(map(len, indices), dtype=np.intp)
         inds = np.concatenate(indices)
+        if ids is not None:
+            inds = ids[inds]
         if show:
             print("Points: ", points)
             print("Indices: ", inds)
@@ -620,8 +641,8 @@ class Domain(object):
         :param tolerance:
         :return:
         """
-        # Loaded domains have coefficients but no patch functions until build().
-        if not self.functions:
+        # Use the same layer composition for nested and reloaded domains.
+        if not self.functions or self._layer_trees:
             return self.evaluate_fast(
                 points, k=k, normalize=normalize, tolerance=tolerance, show=show
             )

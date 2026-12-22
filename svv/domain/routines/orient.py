@@ -27,7 +27,7 @@ def _align_patches(agreement):
 
 
 def _orient_shells(points, patches, components, signs, normals):
-    """Choose the exterior sign of each shell, then alternate at each nesting level."""
+    """Orient each shell outward and count the shells enclosing each patch."""
     axes = np.arange(points.shape[1])
     shells = []
     for group in components:
@@ -46,7 +46,8 @@ def _orient_shells(points, patches, components, signs, normals):
         shells.append((group, x, n))
 
     if len(shells) < 2:
-        return
+        return None
+    depths = np.zeros(len(patches), dtype=int)
     lower = np.array([x.min(axis=0) for _, x, _ in shells])
     upper = np.array([x.max(axis=0) for _, x, _ in shells])
     for i, (_, x, n) in enumerate(shells):
@@ -61,11 +62,12 @@ def _orient_shells(points, patches, components, signs, normals):
             group, other, _ = shells[j]
             _, nearest = tree.query(other)
             if np.median(np.sum((other - x[nearest]) * n[nearest], axis=1)) < 0:
-                signs[group] *= -1
+                depths[group] += 1
+    return depths if depths.any() else None
 
 
 def orient_patches(points, patches):
-    """Align estimated normals and the corresponding implicit functions."""
+    """Align estimated normals and implicit functions, returning any nesting depths."""
     # One sparse row per patch. Its dot product with another row sums the
     # normal agreements at exactly the source points shared by the two.
     dim = points.shape[1]
@@ -79,9 +81,12 @@ def orient_patches(points, patches):
     aligned = (samples.T @ signs).reshape(points.shape)
     lengths = np.linalg.norm(aligned, axis=1, keepdims=True)
     np.divide(aligned, lengths, out=aligned, where=lengths > 0)
-    _orient_shells(points, patches, components, signs, aligned)
+    depths = _orient_shells(points, patches, components, signs, aligned)
+    if depths is not None:
+        signs[depths % 2 == 1] *= -1
 
     for patch, sign in zip(patches, signs):
         if sign < 0:
             patch.solver.normal_sign *= -1
             patch.constants *= -1
+    return depths
