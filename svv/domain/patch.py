@@ -11,6 +11,7 @@ class Patch:
     """
     def __init__(self, lam=0):
         self.points = None
+        self.point_indices = None
         self.normals = None
         self.kernel = None
         self.solver = None
@@ -22,24 +23,19 @@ class Patch:
         """
         Set the data for the domain.
         """
-        create_kernel = kwargs.get('create_kernel', True)
-        if len(args) > 1:
-            self.points = args[0]
-            self.normals = args[1]
-            if create_kernel:
-                self.kernel = Kernel(self.points, lam=self.lam)
-                self.kernel.set_initial_values(self.normals)
-            else:
-                self.kernel = None
-        elif len(args) > 0:
-            self.points = args[0]
-            if create_kernel:
-                self.kernel = Kernel(self.points, lam=self.lam)
+        if not args:
+            print("Error: No data provided.")
+            return None
+        self.points = args[0]
+        self.point_indices = kwargs.get('point_indices')
+        self.normals = args[1] if len(args) > 1 else None
+        self.kernel = None
+        if kwargs.get('create_kernel', True):
+            self.kernel = Kernel(self.points, lam=self.lam)
+            if self.normals is None:
                 self.kernel.set_initial_values()
             else:
-                self.kernel = None
-        else:
-            print("Error: No data provided.")
+                self.kernel.set_initial_values(self.normals)
         return None
 
     def solve(self, method="L-BFGS-B", precision=9):

@@ -155,6 +155,7 @@ class Domain(object):
         elif len(args) == 1:
             if isinstance(args[0], np.ndarray):
                 self.points = args[0]
+                self.normals = None
                 self.n = self.points.shape[0]
                 self.d = self.points.shape[1]
             elif 'pyvista' in str(args[0].__class__):
@@ -195,7 +196,9 @@ class Domain(object):
                max_patch_size: int = 20,
                overlap: float = 0.2,
                feature_angle: float = 30,
-               progress_callback=None) -> None:
+               progress_callback=None, *,
+               tangent_angle: float = 15,
+               pca_neighbors: int = 40) -> None:
         """
         Partition input data into spatial patches and initialize Patch objects.
 
@@ -209,16 +212,23 @@ class Domain(object):
         Parameters
         ----------
         min_patch_size : int, optional
-            Minimum number of points required to form a patch. Default 10.
+            Target minimum number of points per patch. Default 10.
         max_patch_size : int, optional
             Target maximum points per patch (nearest‑neighbor window). Default 20.
         overlap : float, optional
             Fraction [0, 1] controlling allowed overlap of point indices between
             patches; higher permits more shared points. Default 0.2.
         feature_angle : float, optional
-            Maximum allowed angle in degrees between point‑wise normal vectors
-            for inclusion in the same patch as the seed point. Used only when
-            normals are provided. Default 30.
+            Maximum angle in degrees between supplied normals or between local
+            tangent planes when normals are absent. Default 30.
+        progress_callback : callable, optional
+            Receives the progress fraction, status text and indeterminate flag.
+        tangent_angle : float, optional
+            For points without normals, maximum angle in degrees between an
+            edge and the tangent plane at each endpoint. Default 15.
+        pca_neighbors : int, optional
+            Samples per local plane fit when normals are absent, including
+            the center. Default 40.
 
         Side Effects
         ------------
@@ -228,7 +238,9 @@ class Domain(object):
 
         Notes
         -----
-        - If `self.normals` is None, patches are created using spatial proximity only.
+        - Without normals, patches grow along shortest paths between neighbors
+          with compatible tangent planes. PCA guides allocation only. The solver
+          estimates the normals. Small connected regions can yield undersized patches.
         - If normals are provided, the `feature_angle` criterion is enforced and
           duplicate points with incompatible normals are handled by `allocate`.
         - No solving or function assembly happens here; call `solve()` next to fit
@@ -259,20 +271,15 @@ class Domain(object):
 
         self.patches = []
         report(0.0, "Preparing domain patches...", force=True)
-        if self.normals is None:
-            patch_data = allocate(self.points,
-                                  min_patch_size=min_patch_size,
-                                  max_patch_size=max_patch_size,
-                                  overlap=overlap,
-                                  feature_angle=feature_angle,
-                                  progress_callback=map_stage(0.0, 0.7))
-        else:
-            patch_data = allocate(self.points, self.normals,
-                                  min_patch_size=min_patch_size,
-                                  max_patch_size=max_patch_size,
-                                  overlap=overlap,
-                                  feature_angle=feature_angle,
-                                  progress_callback=map_stage(0.0, 0.7))
+        patch_data = allocate(self.points, self.normals,
+                              min_patch_size=min_patch_size,
+                              max_patch_size=max_patch_size,
+                              overlap=overlap,
+                              feature_angle=feature_angle,
+                              tangent_angle=tangent_angle,
+                              pca_neighbors=pca_neighbors,
+                              return_indices=True,
+                              progress_callback=map_stage(0.0, 0.7))
         total_patches = len(patch_data)
         if total_patches == 0:
             report(1.0, "No patches created", force=True)
@@ -280,11 +287,10 @@ class Domain(object):
         update_every = max(1, total_patches // 100)
         for i in trange(total_patches, desc='Creating patches', unit='patch', leave=False,
                         disable=progress_callback is not None):
-            self.patches.append(Patch())
-            if self.normals is None:
-                self.patches[-1].set_data(patch_data[i][0])
-            else:
-                self.patches[-1].set_data(patch_data[i][0], patch_data[i][1])
+            points, normals, indices = patch_data[i]
+            patch = Patch()
+            patch.set_data(points, normals, point_indices=indices)
+            self.patches.append(patch)
             if (i + 1) % update_every == 0 or i + 1 == total_patches:
                 report(
                     0.7 + 0.3 * ((i + 1) / total_patches),
