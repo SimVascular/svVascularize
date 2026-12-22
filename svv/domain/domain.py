@@ -3,6 +3,7 @@ import pyvista as pv
 from scipy.spatial import cKDTree
 from svv.domain.patch import Patch, _prepare_queries
 from svv.domain.routines.allocate import allocate
+from svv.domain.routines.orient import orient_patches
 from svv.domain.routines.discretize import contour
 from svv.domain.io.read import read
 from svv.domain.routines.tetrahedralize import tetrahedralize, triangulate
@@ -334,6 +335,8 @@ class Domain(object):
                     f"Solving patches ({i + 1}/{total_patches})...",
                     None,
                 )
+        if self.normals is None:
+            orient_patches(self.points, self.patches)
         _invoke_progress(progress_callback, 1.0, "Domain solve complete", None)
         return None
 

@@ -34,6 +34,7 @@ class Solver:
         self.algorithm = None
         self.solution = None
         self.solutions = None
+        self.normal_sign = 1
 
     def set_solver(self, method='L-BFGS-B', verbose=False):
         """
@@ -64,6 +65,7 @@ class Solver:
         self.algorithm = algorithm
 
     def solve(self, skip=False):
+        self.normal_sign = 1
         if self.algorithm is None:
             print('Solver not set.')
             return None
@@ -95,11 +97,11 @@ class Solver:
         if self.solution is None:
             print('Solver not run.')
             return None
-        cartesian_solution = angles_to_cartesian(self.solution.x.reshape(self.kernel.n, self.kernel.d - 1))
-        return constants_from_cartesian(self.kernel, cartesian_solution)
+        return constants_from_cartesian(self.kernel, self.get_normals())
 
     def get_normals(self):
         if self.solution is None:
             print('Solver not run.')
             return None
-        return angles_to_cartesian(self.solution.x.reshape(self.kernel.n, self.kernel.d - 1))
+        angles = self.solution.x.reshape(self.kernel.n, self.kernel.d - 1)
+        return self.normal_sign * angles_to_cartesian(angles)
