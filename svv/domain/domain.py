@@ -321,6 +321,9 @@ class Domain(object):
         -----
         This step computes per‑patch coefficients used later by `build()` to
         assemble the global implicit function and fast‑evaluation arrays.
+        Without supplied normals, shared point indices align patch signs.
+        On closed surfaces, normals point out of the material, including
+        into cavities. Open surfaces have no unique outward direction.
         """
         total_patches = len(self.patches)
         if total_patches == 0:
