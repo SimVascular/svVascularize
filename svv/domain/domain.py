@@ -394,9 +394,7 @@ class Domain(object):
         if len(getattr(self, 'patches', [])) == 0 and hasattr(self, 'PTS'):
             report(0.0, "Rebuilding cached domain structures...", force=True)
             if getattr(self, 'function_tree', None) is None:
-                # Reconstruct a function_tree from stored PTS arrays
-                # PTS shape: (n_patches, max_pts, 1, 1, 1, d)
-                pts = self.PTS[:, :, 0, 0, 0, :]
+                pts = self.PTS.reshape(len(self.PTS), -1, self.d)
                 # Find the first non-NaN point per patch
                 firsts = []
                 for i in range(pts.shape[0]):
@@ -442,26 +440,23 @@ class Domain(object):
             if (i + 1) % update_every == 0 or i + 1 == total_patches:
                 report(0.4 * ((i + 1) / total_patches), f"Building patch functions ({i + 1}/{total_patches})...")
         self.function_tree = cKDTree(np.array(firsts))
-        function_list = set(tuple(list(range(len(functions)))))
         self.functions = functions
-        # for fast evaluation
-        a_shapes = np.array([function.a.shape for function in functions])
-        b_shapes = np.array([function.b.shape for function in functions])
-        c_shapes = np.array([function.c.shape for function in functions])
-        d_values = np.array([function.d for function in functions]) # omit this since d is always a scalar
-        pt_shapes = np.array([function.pts.shape for function in functions])
-        self.A = np.full((len(functions), a_shapes[:, 0].max(), 1, 1, 1), np.nan)
-        self.B = np.full((len(functions), b_shapes[:, 0].max(), 1, 1, 1, b_shapes[:, -1].max()), np.nan)
-        self.C = np.full((len(functions), 1, 1, 1, c_shapes[:, -1].max()), np.nan)
-        self.D = np.full((len(functions), 1, 1, 1), np.nan)
-        self.PTS = np.full((len(functions), pt_shapes[:, 0].max(), 1, 1, 1, pt_shapes[:, -1].max()), np.nan)
+
+        # Match the grid axes in Patch.build() and pad only the sample axis.
+        grid_shape = (1,) * self.d
+        point_shape = (total_patches, max(len(f.points) for f in functions)) + grid_shape
+        self.A = np.full(point_shape, np.nan)
+        self.B = np.full(point_shape + (self.d,), np.nan)
+        self.C = np.empty((total_patches,) + grid_shape + (self.d,))
+        self.D = np.empty((total_patches,) + grid_shape)
+        self.PTS = np.full_like(self.B, np.nan)
         for i, function in enumerate(functions):
-            self.A[i, :function.a.shape[0]] = function.a
-            self.B[i, :function.b.shape[0]] = function.b
+            n = len(function.points)
+            self.A[i, :n] = function.a
+            self.B[i, :n] = function.b
             self.C[i] = function.c
             self.D[i] = function.d
-            self.PTS[i, :function.points.shape[0]] = function.pts
-        # for fast evaluation
+            self.PTS[i, :n] = function.pts
         report(0.55, "Fast evaluation structures assembled")
         if self.random_generator is None:
             self.set_random_generator()
@@ -607,28 +602,28 @@ class Domain(object):
             print("Mask for entire row! {}".format(np.argwhere(np.all(inds_mask.mask, axis=1))))
             print("Point: ", points[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten(), :])
             print("Inds: ", inds[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten() ,:])
-        points_1 = points[:, np.newaxis, np.newaxis, np.newaxis, np.newaxis, np.newaxis, :]
-        points_2 = points[:, np.newaxis, np.newaxis, np.newaxis, np.newaxis, :]
-        diff = points_1 - self.PTS[inds.ravel()].reshape(inds.shape + tuple(list(self.PTS.shape)[1:]))
+        # Broadcast each query over its selected patches and their sample points.
+        queries = points.reshape((len(points), 1) + self.C.shape[1:])
+        diff = queries[:, :, None] - self.PTS[inds]
         diff_2 = np.nansum(np.square(diff), axis=-1)
         if show:
             print("Diff: ", diff)
             print("Diff^2: ", diff_2)
         # A Value
-        value = np.nansum(self.A[inds.ravel()].reshape(inds.shape + tuple(list(self.A.shape)[1:])) * np.power(diff_2, (3 / 2)), axis=2)
+        value = np.nansum(self.A[inds] * np.power(diff_2, 3 / 2), axis=2)
         if show:
             print("A Value: ", value)
         # B Value
-        value += np.nansum(3 * np.nansum(-(self.B[inds.ravel()].reshape(inds.shape + tuple(list(self.B.shape)[1:])))
-                                         * diff, axis=-1) * np.power(diff_2, (3 / 2 - 1)), axis=2)
+        projection = np.nansum(-self.B[inds] * diff, axis=-1)
+        value += np.nansum(3 * projection * np.power(diff_2, 3 / 2 - 1), axis=2)
         if show:
             print("A + B Value: ", value)
         # C Value
-        value += np.nansum(self.C[inds.ravel()].reshape(inds.shape + tuple(list(self.C.shape)[1:])) * points_2, axis=-1)
+        value += np.nansum(self.C[inds] * queries, axis=-1)
         if show:
             print("A + B + C Value: ", value)
         # D Value
-        value += self.D[inds.ravel()].reshape(inds.shape + tuple(list(self.D.shape)[1:]))
+        value += self.D[inds]
         value = value.reshape(inds.shape)
         if show:
             print("A + B + C + D Value: ", value)
