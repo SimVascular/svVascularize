@@ -43,13 +43,13 @@ def _ensure_ext(path: Union[str, os.PathLike]) -> str:
 def _compute_firsts_from_pts(PTS: np.ndarray) -> np.ndarray:
     """
     Derive representative points ("firsts") for each patch from padded PTS.
-    PTS shape: (n_patches, max_pts, 1, 1, 1, d)
+    PTS has singleton grid axes between the sample and coordinate axes.
     """
     n_patches = PTS.shape[0]
     d = PTS.shape[-1]
     firsts = np.zeros((n_patches, d), dtype=float)
     for i in range(n_patches):
-        pts_i = PTS[i, :, 0, 0, 0, :]
+        pts_i = PTS[i].reshape(-1, d)
         mask = np.any(~np.isnan(pts_i), axis=1)
         if not np.any(mask):
             # Fallback to zeros if empty row (should not happen for solved domains)
@@ -167,12 +167,12 @@ def write_dmn(domain, path: Union[str, os.PathLike], include_boundary: bool = Fa
         if have_any and len(patch_normals) == A.shape[0]:
             max_pts = PTS.shape[1]
             d = domain.points.shape[1]
-            PNORMALS = np.full((A.shape[0], max_pts, 1, 1, 1, d), np.nan, dtype=np.float64)
+            PNORMALS = np.full((A.shape[0], max_pts, d), np.nan)
             for i in range(A.shape[0]):
                 if isinstance(patch_normals[i], np.ndarray):
                     n_i = min(max_pts, patch_normals[i].shape[0])
-                    PNORMALS[i, :n_i, 0, 0, 0, :] = patch_normals[i][:n_i, :]
-            arrays["PNORMALS"] = PNORMALS
+                    PNORMALS[i, :n_i] = patch_normals[i][:n_i]
+            arrays["PNORMALS"] = PNORMALS.reshape(PTS.shape)
             meta["has_patch_normals"] = True
             meta_json = json.dumps(meta)
             arrays["__meta__"] = np.frombuffer(meta_json.encode("utf-8"), dtype=np.uint8)
@@ -278,12 +278,12 @@ def read_dmn(path: Union[str, os.PathLike]):
 
     dom = Domain(points, normals) if normals is not None else Domain(points)
 
-    # Attach fast-eval arrays
-    dom.A = np.asarray(data["A"])  # (n_patches, max_a, 1, 1, 1)
-    dom.B = np.asarray(data["B"])  # (n_patches, max_b, 1, 1, 1, d)
-    dom.C = np.asarray(data["C"])  # (n_patches, 1, 1, 1, d)
-    dom.D = np.asarray(data["D"])  # (n_patches, 1, 1, 1)
-    dom.PTS = np.asarray(data["PTS"])  # (n_patches, max_pts, 1, 1, 1, d)
+    # Preserve the grid axes used by the fast evaluator.
+    dom.A = np.asarray(data["A"])
+    dom.B = np.asarray(data["B"])
+    dom.C = np.asarray(data["C"])
+    dom.D = np.asarray(data["D"])
+    dom.PTS = np.asarray(data["PTS"])
 
     # Rebuild function k-d tree from representative points
     firsts = np.asarray(data["firsts"], dtype=np.float64)
@@ -308,8 +308,9 @@ def read_dmn(path: Union[str, os.PathLike]):
             n_patches = dom.PTS.shape[0]
             dom.patches = []
             d = points.shape[1]
+            patch_normals = data.get("PNORMALS")
             for i in range(n_patches):
-                pts_i = dom.PTS[i, :, 0, 0, 0, :]
+                pts_i = dom.PTS[i].reshape(-1, d)
                 valid_mask = np.any(~np.isnan(pts_i), axis=1)
                 n_i = int(valid_mask.sum())
                 if n_i == 0:
@@ -317,17 +318,15 @@ def read_dmn(path: Union[str, os.PathLike]):
                 pts_trim = pts_i[valid_mask]
                 # Per-patch normals if present
                 norms_trim = None
-                if "PNORMALS" in data:
-                    pn_i = np.asarray(data["PNORMALS"][i, :, 0, 0, 0, :], dtype=np.float64)
+                if patch_normals is not None:
+                    pn_i = np.asarray(patch_normals[i], dtype=np.float64).reshape(-1, d)
                     valid_n = np.any(~np.isnan(pn_i), axis=1)
                     if int(valid_n.sum()) >= n_i:
                         norms_trim = pn_i[valid_n][:n_i]
                 # Build constants for this patch from A/B/C/D
-                a_i = dom.A[i, :n_i, 0, 0, 0]
-                b_i = dom.B[i, :n_i, 0, 0, 0, :]
-                c_i = dom.C[i, 0, 0, 0, :]
-                d_i = float(dom.D[i, 0, 0, 0])
-                constants = np.concatenate([a_i, b_i.reshape(-1), c_i.reshape(-1), np.array([d_i])])
+                constants = np.concatenate(
+                    [dom.A[i, :n_i], dom.B[i, :n_i], dom.C[i], dom.D[i]], axis=None
+                )
                 p = Patch()
                 if norms_trim is not None:
                     p.set_data(pts_trim, norms_trim, create_kernel=False)
