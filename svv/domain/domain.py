@@ -1,7 +1,7 @@
 import numpy as np
 import pyvista as pv
 from scipy.spatial import cKDTree
-from svv.domain.patch import Patch
+from svv.domain.patch import Patch, _prepare_queries
 from svv.domain.routines.allocate import allocate
 from svv.domain.routines.discretize import contour
 from svv.domain.io.read import read
@@ -470,13 +470,7 @@ class Domain(object):
         return None
 
     def __call__(self, points, **kwargs):
-        """
-        Evaluate the implicit function at a point or set of points.
-        :param points:
-        :param k:
-        :param tolerance:
-        :return:
-        """
+        """Evaluate points of shape (..., d) and return values of shape (..., 1)."""
         return self.evaluate_fast(points, **kwargs)
 
     def _build_composite_function_tree(self):
@@ -562,9 +556,9 @@ class Domain(object):
             )
         if self.function_tree is None:
             raise ValueError("Domain not built.")
-        if self.points.shape[1] != self.d:
-            raise ValueError("Dimension mismatch.")
-        values = np.zeros((points.shape[0], 1))
+        points, output_shape = _prepare_queries(points, self.d)
+        if not len(points):
+            return np.empty(output_shape)
         dists, indices_first = self.function_tree.query(points, k=1)
         dists_first = dists.reshape(-1, 1)[:, -1].flatten()
         indices = self.function_tree.query_ball_point(points, dists_first + tolerance * dists_first)
@@ -639,8 +633,8 @@ class Domain(object):
         values = np.zeros((points.shape[0], 1))
         values[sign.ravel() > 0, 0] = np.nanmax(value[sign.ravel() > 0, :], axis=1)
         values[sign.ravel() <= 0, 0] = np.nanmin(np.abs(value[sign.ravel() <= 0, :]), axis=1)
-        values = np.tanh(sign.ravel() * np.sqrt(np.sum(np.square(values), axis=1)) / normalize_scale).reshape(-1, 1)
-        return values
+        values = np.tanh(sign.ravel() * np.sqrt(np.sum(np.square(values), axis=1)) / normalize_scale)
+        return values.reshape(output_shape)
 
     def evaluate(self, points, k=1, normalize=True, tolerance=np.finfo(float).eps * 10, layer=None, show=False):
         """
@@ -658,6 +652,7 @@ class Domain(object):
             )
         if self.function_tree is None:
             raise ValueError("Domain not built.")
+        points, output_shape = _prepare_queries(points, self.d)
         values = np.zeros((points.shape[0], 1))
         dists, indices_first = self.function_tree.query(points, k=1)
         dists_first = dists.reshape(-1, 1)[:, -1].flatten()
@@ -735,7 +730,7 @@ class Domain(object):
                 #partition = weights[idx] / np.sum(weights[idx])
                 value = np.tanh(sign*np.sqrt(np.sum(np.square(tmp_value[idx][jdx])))/normalize_scale)
                 values[i] = value
-        return values
+        return values.reshape(output_shape)
 
     def within(self, points, level=0, **kwargs):
         """

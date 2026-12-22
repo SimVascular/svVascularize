@@ -3,6 +3,14 @@ from .kernel.kernel import Kernel
 from .solver.solver import Solver, constants_from_cartesian
 
 
+def _prepare_queries(points, dim):
+    """Flatten query points and retain the shape of the scalar field."""
+    points = np.asarray(points)
+    if points.ndim == 0 or points.shape[-1] != dim:
+        raise ValueError(f"Expected {dim} coordinates per point.")
+    return points.reshape(-1, dim), points.shape[:-1] + (1,)
+
+
 class Patch:
     """
     Patch class decomposes a domain into a set of interpolation sub-problems which
@@ -110,8 +118,8 @@ class Patch:
                 The value of the interpolation function at the given point(s). Given as an
                 ndarray of shape (..., 1).
             """
-            x = np.asarray(x)
-            diff = x[..., None, :] - points
+            x, output_shape = _prepare_queries(x, dim)
+            diff = x[:, None, :] - points
             diff_2 = np.sum(np.square(diff), axis=-1)
             if show:
                 print("Diff: ", diff)
@@ -133,7 +141,7 @@ class Patch:
             value += d_
             if show:
                 print("A + B + C + D Value: ", value)
-            return value[..., None]
+            return value.reshape(output_shape)
         f.points = self.points
         f.pts = pts
         f.normals = self.normals
