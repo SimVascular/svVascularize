@@ -352,15 +352,13 @@ class Domain(object):
             Higher values yield finer boundaries at increased cost. Default 25.
         skip_boundary : bool, optional
             When True, skip building boundary and interior mesh artifacts and
-            only assemble fast‑evaluation structures. Default False.
+            only assemble fast‑evaluation structures. Above three dimensions,
+            build always stops after assembling the interpolant.
         interior_kwargs : dict, optional
             Additional keyword arguments forwarded to get_interior(), including
             TetGen options and remeshing fallback controls.
         """
-        # If this Domain was loaded from a .dmn file, it already has
-        # A/B/C/D/PTS and possibly a function_tree. In that case, skip
-        # rebuilding from patches (which will be empty) and only ensure
-        # downstream artifacts as requested.
+        skip_boundary = skip_boundary or self.d > 3
         last_progress = 0.0
 
         def report(progress=None, label=None, indeterminate=None, force=False):
@@ -751,11 +749,13 @@ class Domain(object):
         values = self.__call__(points, **kwargs)
         return values <= level
 
+    def _check_mesh_dimension(self):
+        if self.points is None or self.d not in (2, 3):
+            raise ValueError("Boundary extraction and meshing require a 2D or 3D domain.")
+
     def get_boundary(self, resolution, **kwargs):
-        """
-        Descretize the domain into a set of points.
-        """
-        get_largest = kwargs.get('get_largest', True)
+        """Extract the boundary curve or surface of a 2D or 3D domain."""
+        self._check_mesh_dimension()
         if isinstance(self.original_boundary, type(None)):
             self.boundary, self.grid = contour(self.__call__, self.points, resolution)
         else:
@@ -803,6 +803,7 @@ class Domain(object):
         mesh : PyMesh mesh object
             The tetrahedralized mesh.
         """
+        self._check_mesh_dimension()
         if self.boundary is None:
             raise ValueError("Boundary not defined. Call get_boundary() method first.")
         if self.points.shape[1] == 2:
@@ -814,7 +815,7 @@ class Domain(object):
             self.characteristic_length = _mesh.area**(1/self.points.shape[1])
             self.area = _mesh.area
             self.volume = 0.0
-        elif self.points.shape[1] == 3:
+        else:
             tetgen_options = dict(kwargs)
             tetgen_options["return_surface"] = True
             _mesh, nodes, vertices, selected_surface = tetrahedralize(
@@ -831,8 +832,6 @@ class Domain(object):
             self.characteristic_length = _mesh.volume**(1/self.points.shape[1])
             self.area = _mesh.area
             self.volume = _mesh.volume
-        else:
-            raise ValueError("Only 2D and 3D domains are supported.")
         self.mesh_tree = cKDTree(_mesh.cell_centers().points[:, :self.points.shape[1]], leafsize=4)
         self.mesh_tree_2 = BallTree(_mesh.cell_centers().points[:, :self.points.shape[1]])
         self.mesh = _mesh
@@ -846,15 +845,13 @@ class Domain(object):
             delaunay = delaunay.delaunay_2d(offset=2*np.linalg.norm(np.max(self.points, axis=0) -
                                                                     np.min(self.points, axis=0)))
             self.convexity = self.mesh.area / delaunay.area
-        elif self.points.shape[1] == 3:
+        else:
             delaunay = pv.PolyData()
             delaunay.points = np.unique(self.points, axis=0)
             delaunay = delaunay.delaunay_3d(offset=2*np.linalg.norm(np.max(self.points, axis=0) -
                                                                     np.min(self.points, axis=0)))
             self.convexity = self.mesh.volume / delaunay.volume
             self._set_boundary_mesh(selected_surface)
-        else:
-            raise ValueError("Only 2D and 3D domains are supported.")
         return _mesh
 
     def get_interior_points(self, n, tree=None, volume_threshold=None,
