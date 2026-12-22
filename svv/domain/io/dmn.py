@@ -244,12 +244,7 @@ def read_dmn(path: Union[str, os.PathLike]):
     # Create bare Domain and assign core arrays
     points = np.asarray(data["points"], dtype=np.float64)
     normals = data.get("normals")
-    if normals is not None and normals.size == 0:
-        normals = None
-    else:
-        normals = np.asarray(normals, dtype=np.float64)
-
-    dom = Domain(points, normals) if normals is not None else Domain(points)
+    dom = Domain(points, normals if normals is not None and normals.size else None)
 
     # Strip any legacy grid axes without squeezing single patches or samples.
     pts = data["PTS"]
