@@ -394,9 +394,7 @@ class Domain(object):
         if len(getattr(self, 'patches', [])) == 0 and hasattr(self, 'PTS'):
             report(0.0, "Rebuilding cached domain structures...", force=True)
             if getattr(self, 'function_tree', None) is None:
-                # Reconstruct a function_tree from stored PTS arrays
-                # PTS shape: (n_patches, max_pts, 1, 1, 1, d)
-                pts = self.PTS[:, :, 0, 0, 0, :]
+                pts = self.PTS.reshape(len(self.PTS), -1, self.d)
                 # Find the first non-NaN point per patch
                 firsts = []
                 for i in range(pts.shape[0]):
@@ -442,26 +440,23 @@ class Domain(object):
             if (i + 1) % update_every == 0 or i + 1 == total_patches:
                 report(0.4 * ((i + 1) / total_patches), f"Building patch functions ({i + 1}/{total_patches})...")
         self.function_tree = cKDTree(np.array(firsts))
-        function_list = set(tuple(list(range(len(functions)))))
         self.functions = functions
-        # for fast evaluation
-        a_shapes = np.array([function.a.shape for function in functions])
-        b_shapes = np.array([function.b.shape for function in functions])
-        c_shapes = np.array([function.c.shape for function in functions])
-        d_values = np.array([function.d for function in functions]) # omit this since d is always a scalar
-        pt_shapes = np.array([function.pts.shape for function in functions])
-        self.A = np.full((len(functions), a_shapes[:, 0].max(), 1, 1, 1), np.nan)
-        self.B = np.full((len(functions), b_shapes[:, 0].max(), 1, 1, 1, b_shapes[:, -1].max()), np.nan)
-        self.C = np.full((len(functions), 1, 1, 1, c_shapes[:, -1].max()), np.nan)
-        self.D = np.full((len(functions), 1, 1, 1), np.nan)
-        self.PTS = np.full((len(functions), pt_shapes[:, 0].max(), 1, 1, 1, pt_shapes[:, -1].max()), np.nan)
+
+        # Match the grid axes in Patch.build() and pad only the sample axis.
+        grid_shape = (1,) * self.d
+        point_shape = (total_patches, max(len(f.points) for f in functions)) + grid_shape
+        self.A = np.full(point_shape, np.nan)
+        self.B = np.full(point_shape + (self.d,), np.nan)
+        self.C = np.empty((total_patches,) + grid_shape + (self.d,))
+        self.D = np.empty((total_patches,) + grid_shape)
+        self.PTS = np.full_like(self.B, np.nan)
         for i, function in enumerate(functions):
-            self.A[i, :function.a.shape[0]] = function.a
-            self.B[i, :function.b.shape[0]] = function.b
+            n = len(function.points)
+            self.A[i, :n] = function.a
+            self.B[i, :n] = function.b
             self.C[i] = function.c
             self.D[i] = function.d
-            self.PTS[i, :function.points.shape[0]] = function.pts
-        # for fast evaluation
+            self.PTS[i, :n] = function.pts
         report(0.55, "Fast evaluation structures assembled")
         if self.random_generator is None:
             self.set_random_generator()
