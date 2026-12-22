@@ -280,7 +280,7 @@ values = interpolation_func(test_points)</code></pre>
 
                     <p>Where:</p>
                     <ul>
-                        <li><code>φ(r) = r³</code> is the RBF kernel (cubic for 3D)</li>
+                        <li><code>φ(r) = r³</code> is the cubic RBF kernel in every dimension</li>
                         <li><code>aᵢ</code> are the RBF coefficients</li>
                         <li><code>bᵢ</code> are gradient coefficients (when normals are used)</li>
                         <li><code>c</code> and <code>d</code> define the polynomial trend</li>
@@ -295,12 +295,12 @@ values = interpolation_func(test_points)</code></pre>
                         <div class="api-method-params">
                             <h4>Parameters</h4>
                             <ul>
-                                <li><code>x</code> (np.ndarray): Points to evaluate (m×d array)</li>
+                                <li><code>x</code> accepts points of shape <code>(..., d)</code> with <code>d ≥ 2</code>.</li>
                                 <li><code>show</code> (bool, default=False): Print debug information during evaluation</li>
                             </ul>
                             <h4>Returns</h4>
                             <ul>
-                                <li><code>values</code> (np.ndarray): Interpolated values at the points</li>
+                                <li>The result has shape <code>(..., 1)</code>, with one value per point.</li>
                             </ul>
                         </div>
                     </div>
@@ -315,9 +315,9 @@ values = interpolation_func(test_points)</code></pre>
                         <pre data-copy><code class="language-python">import numpy as np
 from svv.domain import Patch
 
-# Create sample points on a sphere
-theta = np.linspace(0, np.pi, 10)
-phi = np.linspace(0, 2*np.pi, 10)
+# Sample a sphere without duplicating points at the poles or seam
+theta = np.linspace(0, np.pi, 6)[1:-1]
+phi = np.linspace(0, 2*np.pi, 6, endpoint=False)
 theta, phi = np.meshgrid(theta, phi)
 x = np.sin(theta.ravel()) * np.cos(phi.ravel())
 y = np.sin(theta.ravel()) * np.sin(phi.ravel())
@@ -335,7 +335,7 @@ patch.solve()
 f = patch.build()
 
 # Test interpolation
-test_pt = np.array([[0.5, 0.5, 0.5]])
+test_pt = np.array([0.5, 0.5, 0.5])
 value = f(test_pt)
 print(f"Interpolated value: {value[0]:.4f}")</code></pre>
                     </div>
@@ -375,11 +375,10 @@ f = patch.build()
 xx, yy = np.meshgrid(np.linspace(-0.5, 1.5, 20),
                      np.linspace(-0.5, 1.5, 20))
 zz = np.zeros_like(xx)
-grid_points = np.column_stack((xx.ravel(), yy.ravel(), zz.ravel()))
+grid_points = np.stack((xx, yy, zz), axis=-1)
 
 # Evaluate on grid
-values = np.array([f(pt.reshape(1, -1))[0] for pt in grid_points])
-values = values.reshape(xx.shape)
+values = f(grid_points)[..., 0]
 
 print(f"Min value: {values.min():.4f}")
 print(f"Max value: {values.max():.4f}")</code></pre>
