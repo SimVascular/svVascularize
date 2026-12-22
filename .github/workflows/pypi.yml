@@ -47,12 +47,12 @@ jobs:
       release_version: ${{ steps.plan.outputs.release_version }}
     steps:
       - &checkout-source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - &setup-python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -207,7 +207,7 @@ jobs:
 
       - name: Set up Python 3.9 for release smoke test (macOS)
         if: matrix.package == 'svv' && runner.os == 'macOS'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.9"
 
@@ -222,7 +222,7 @@ jobs:
             python .github/scripts/validate_linux_wheel.py "$wheel"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cibw-wheels-${{ matrix.package }}-${{ matrix.platform.runner }}
           path: dist/*.whl
@@ -243,7 +243,7 @@ jobs:
       - name: Build sdist
         run: python -m build --sdist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cibw-sdist
           path: dist/*.tar.gz
@@ -256,7 +256,7 @@ jobs:
       artifact_id: ${{ steps.distributions.outputs.artifact-id }}
     steps:
       - *checkout-source
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: cibw-*
           path: release/dist
@@ -273,7 +273,7 @@ jobs:
           python -m twine check --strict release/dist/*
 
       - id: distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: python-distributions
           path: release/
@@ -324,7 +324,7 @@ jobs:
         package: [svv-accelerated, svv]
     steps:
       - name: Check out only the release checker from the triggering commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           sparse-checkout: /.github/scripts/release_version.py
@@ -394,7 +394,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
