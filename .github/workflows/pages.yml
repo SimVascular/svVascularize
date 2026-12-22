@@ -6,14 +6,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read              # to clone the repo
-  pages: write                # to push to GitHub Pages
-  id-token: write             # to authenticate the deployment
-
 jobs:
   upload:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v4
@@ -24,6 +22,9 @@ jobs:
   deploy:
     needs: upload
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
