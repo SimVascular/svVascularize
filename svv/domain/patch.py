@@ -74,19 +74,14 @@ class Patch:
         Build the interpolation function for the patch object
         :return:
         """
-        # Avoid heavy kernel builds if constants are already present by
-        # deriving sizes from points directly.
-        n = self.points.shape[0]
-        d_dim = self.points.shape[1]
-        a = np.array(self.constants[:n])
-        b = np.array(self.constants[n:n * (d_dim + 1)].reshape(n, d_dim))
-        c = np.array(self.constants[n * (d_dim + 1):n * (d_dim + 1) + d_dim])
-        d = np.array(self.constants[-1])
+        n, dim = self.points.shape
+        pts = self.points.copy()
+        coefficients = self.constants.copy()
+        a = coefficients[:n]
+        b = coefficients[n:n * (dim + 1)].reshape(n, dim)
+        c = coefficients[-(dim + 1):-1]
+        d = coefficients[-1]
 
-        a = a.reshape(a.shape + (1,) * d_dim)
-        b = b.reshape((n,) + (1,) * d_dim + (d_dim,))
-        c = c.reshape((1,) * d_dim + c.shape)
-        pts = np.array(self.points.reshape((n,) + (1,) * d_dim + (d_dim,)))
         def f(x, a_=a, b_=b, c_=c, d_=d, points=pts, show=False):
             """
             Interpolation function for a patch of the domain.
@@ -115,19 +110,19 @@ class Patch:
                 The value of the interpolation function at the given point(s). Given as an
                 ndarray of shape (..., 1).
             """
-            diff = x - points
+            x = np.asarray(x)
+            diff = x[..., None, :] - points
             diff_2 = np.sum(np.square(diff), axis=-1)
             if show:
                 print("Diff: ", diff)
                 print("Diff^2: ", diff_2)
-            #a_value = np.sum(a_ * np.sum(np.square(diff), axis=-1) ** (self.rbf_degree / 2), axis=0)
             # A Value
-            value = np.sum(a_ * np.power(diff_2, (self.rbf_degree / 2)), axis=0)
+            value = np.sum(a_ * np.power(diff_2, self.rbf_degree / 2), axis=-1)
             if show:
                 print("A Value: ", value)
             # B Value
-            value += np.sum(self.rbf_degree * np.sum((-b_) * diff, axis=-1) * np.power(diff_2, (
-                        self.rbf_degree / 2 - 1)), axis=0)
+            projection = np.sum(-b_ * diff, axis=-1)
+            value += np.sum(self.rbf_degree * projection * np.power(diff_2, self.rbf_degree / 2 - 1), axis=-1)
             if show:
                 print("A + B Value: ", value)
             # C Value
@@ -138,13 +133,13 @@ class Patch:
             value += d_
             if show:
                 print("A + B + C + D Value: ", value)
-            return value
+            return value[..., None]
         f.points = self.points
         f.pts = pts
         f.normals = self.normals
         if f.normals is None and self.solver is not None:
             f.normals = self.solver.get_normals()
-        f.dimensions = d_dim
+        f.dimensions = dim
         f.min = np.min(self.points, axis=0)
         f.max = np.max(self.points, axis=0)
         f.centroid = np.mean(self.points, axis=0)

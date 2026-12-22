@@ -392,13 +392,12 @@ class Domain(object):
         if len(getattr(self, 'patches', [])) == 0 and hasattr(self, 'PTS'):
             report(0.0, "Rebuilding cached domain structures...", force=True)
             if getattr(self, 'function_tree', None) is None:
-                pts = self.PTS.reshape(len(self.PTS), -1, self.d)
                 # Find the first non-NaN point per patch
                 firsts = []
-                for i in range(pts.shape[0]):
-                    valid = np.any(~np.isnan(pts[i]), axis=1)
+                for pts in self.PTS:
+                    valid = np.any(~np.isnan(pts), axis=1)
                     if np.any(valid):
-                        firsts.append(pts[i][np.argmax(valid)])
+                        firsts.append(pts[np.argmax(valid)])
                 if len(firsts) == 0:
                     raise ValueError("Loaded domain lacks valid PTS to rebuild function_tree.")
                 self.function_tree = cKDTree(np.asarray(firsts))
@@ -440,13 +439,12 @@ class Domain(object):
         self.function_tree = cKDTree(np.array(firsts))
         self.functions = functions
 
-        # Match the grid axes in Patch.build() and pad only the sample axis.
-        grid_shape = (1,) * self.d
-        point_shape = (total_patches, max(len(f.points) for f in functions)) + grid_shape
+        # Pad the sample axis. Each point or vector has one coordinate axis.
+        point_shape = (total_patches, max(len(f.points) for f in functions))
         self.A = np.full(point_shape, np.nan)
         self.B = np.full(point_shape + (self.d,), np.nan)
-        self.C = np.empty((total_patches,) + grid_shape + (self.d,))
-        self.D = np.empty((total_patches,) + grid_shape)
+        self.C = np.empty((total_patches, self.d))
+        self.D = np.empty(total_patches)
         self.PTS = np.full_like(self.B, np.nan)
         for i, function in enumerate(functions):
             n = len(function.points)
@@ -601,8 +599,7 @@ class Domain(object):
             print("Point: ", points[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten(), :])
             print("Inds: ", inds[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten() ,:])
         # Broadcast each query over its selected patches and their sample points.
-        queries = points.reshape((len(points), 1) + self.C.shape[1:])
-        diff = queries[:, :, None] - self.PTS[inds]
+        diff = points[:, None, None, :] - self.PTS[inds]
         diff_2 = np.nansum(np.square(diff), axis=-1)
         if show:
             print("Diff: ", diff)
@@ -617,12 +614,11 @@ class Domain(object):
         if show:
             print("A + B Value: ", value)
         # C Value
-        value += np.nansum(self.C[inds] * queries, axis=-1)
+        value += np.nansum(self.C[inds] * points[:, None, :], axis=-1)
         if show:
             print("A + B + C Value: ", value)
         # D Value
         value += self.D[inds]
-        value = value.reshape(inds.shape)
         if show:
             print("A + B + C + D Value: ", value)
         if show:
