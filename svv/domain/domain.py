@@ -564,82 +564,52 @@ class Domain(object):
         points, output_shape = _prepare_queries(points, self.d)
         if not len(points):
             return np.empty(output_shape)
-        dists, indices_first = self.function_tree.query(points, k=1)
-        dists_first = dists.reshape(-1, 1)[:, -1].flatten()
-        indices = self.function_tree.query_ball_point(points, dists_first + tolerance * dists_first)
+        values = self._evaluate_layer(points, self.function_tree, tolerance, show)
         if normalize:
-            normalize_scale = np.linalg.norm(np.max(self.points, axis=0) - np.min(self.points, axis=0))
-        else:
-            normalize_scale = 1
+            values /= np.linalg.norm(np.ptp(self.points, axis=0))
+        return np.tanh(values).reshape(output_shape)
+
+    def _evaluate_layer(self, points, tree, tolerance, show):
+        """Evaluate the nearest patch, taking the maximum across ties."""
+        dists, nearest = tree.query(points)
+        indices = tree.query_ball_point(points, dists + tolerance * dists)
+        for i, neighbors in enumerate(indices):
+            if not neighbors:
+                neighbors.append(nearest[i])
+        # A query at a shell's center can tie every patch. Only expand ties.
+        counts = np.fromiter(map(len, indices), dtype=np.intp)
+        inds = np.concatenate(indices)
         if show:
             print("Points: ", points)
-            print("Indices: ", indices)
+            print("Indices: ", inds)
             print("Distances: ", dists)
-            print("First Indices: ", indices_first)
-            print("First Distances: ", dists_first)
-        indices_shape = np.array([len(indices[i]) for i in range(len(indices))])
-        inds = np.full((len(indices), indices_shape.max()), -1)
-        if show:
-            print("Indices Shape: ", indices_shape)
-            print("Inds Shape: ", inds.shape)
-        for i in range(len(indices)):
-            if len(indices[i]) == 0:
-                inds[i, 0] = indices_first[i]
-            else:
-                inds[i, :len(indices[i])] = indices[i]
-            #elif isinstance(indices_first[i], np.int64):
-            #    print("Fallback indices found for point {} -> {}".format(i, points[i, :]))
-            #    inds[i, 0] = indices_first[i]
-            #else:
-            #    print("No indices found for point {} -> {}".format(i, points[i, :]))
-        inds_mask = np.ma.masked_array(inds, mask=(inds == -1))
-        if np.any(np.all(inds_mask.mask, axis=1)):
-            print("Mask for entire row! {}".format(np.argwhere(np.all(inds_mask.mask, axis=1))))
-            print("Point: ", points[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten(), :])
-            print("Inds: ", inds[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten() ,:])
-        # Broadcast each query over its selected patches and their sample points.
-        diff = points[:, None, None, :] - self.PTS[inds]
+        points = np.repeat(points, counts, axis=0)
+        diff = points[:, None, :] - self.PTS[inds]
         diff_2 = np.nansum(np.square(diff), axis=-1)
         if show:
             print("Diff: ", diff)
             print("Diff^2: ", diff_2)
         # A Value
-        value = np.nansum(self.A[inds] * np.power(diff_2, 3 / 2), axis=2)
+        value = np.nansum(self.A[inds] * np.power(diff_2, 3 / 2), axis=1)
         if show:
             print("A Value: ", value)
         # B Value
         projection = np.nansum(-self.B[inds] * diff, axis=-1)
-        value += np.nansum(3 * projection * np.power(diff_2, 3 / 2 - 1), axis=2)
+        value += np.nansum(3 * projection * np.power(diff_2, 3 / 2 - 1), axis=1)
         if show:
             print("A + B Value: ", value)
         # C Value
-        value += np.nansum(self.C[inds] * points[:, None, :], axis=-1)
+        value += np.nansum(self.C[inds] * points, axis=-1)
         if show:
             print("A + B + C Value: ", value)
         # D Value
         value += self.D[inds]
         if show:
             print("A + B + C + D Value: ", value)
-        if show:
-            print("Values: ", value)
-        if np.any(np.all(np.isnan(value), axis=1)):
-            raise ValueError("Pre-mask All values are NaN in rows {}".format(np.argwhere(np.all(np.isnan(value), axis=1)).flatten()))
-        value[inds_mask.mask] = np.nan
-        if np.any(np.all(np.isnan(value), axis=1)):
-            raise ValueError("All values are NaN in rows {}".format(np.argwhere(np.all(np.isnan(value), axis=1)).flatten()))
-        sign = np.sign(np.nanmax(value, axis=1)).reshape(-1, 1)
-        bools = np.isclose(value, 0)
-        weights = np.ones(value.shape)
-        weights[bools] = np.inf
-        weights[~bools] = 1 / np.abs(value[~bools])
-        weights = weights.reshape(value.shape)
-        signs = np.sign(value)
-        value[signs != sign] = np.nan
-        values = np.zeros((points.shape[0], 1))
-        values[sign.ravel() > 0, 0] = np.nanmax(value[sign.ravel() > 0, :], axis=1)
-        values[sign.ravel() <= 0, 0] = np.nanmin(np.abs(value[sign.ravel() <= 0, :]), axis=1)
-        values = np.tanh(sign.ravel() * np.sqrt(np.sum(np.square(values), axis=1)) / normalize_scale)
-        return values.reshape(output_shape)
+        values = np.fmax.reduceat(value, np.cumsum(counts) - counts)
+        if np.isnan(values).any():
+            raise ValueError("All values are NaN in rows {}".format(np.flatnonzero(np.isnan(values))))
+        return values
 
     def evaluate(self, points, k=1, normalize=True, tolerance=np.finfo(float).eps * 10, layer=None, show=False):
         """
