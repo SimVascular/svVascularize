@@ -655,8 +655,9 @@ class Domain(object):
         :param tolerance:
         :return:
         """
-        if getattr(self, '_composite_operation', None) is not None:
-            return self._evaluate_composite(
+        # Loaded domains have coefficients but no patch functions until build().
+        if not self.functions:
+            return self.evaluate_fast(
                 points, k=k, normalize=normalize, tolerance=tolerance, show=show
             )
         if self.function_tree is None:

@@ -83,16 +83,9 @@ class Patch:
         c = np.array(self.constants[n * (d_dim + 1):n * (d_dim + 1) + d_dim])
         d = np.array(self.constants[-1])
 
-        # If kernel doesn't exist (e.g., loaded from .dmn), create a minimal one for dimension info
-        if self.kernel is None:
-            if self.normals is not None:
-                self.kernel = Kernel(self.points, lam=self.lam)
-            else:
-                self.kernel = Kernel(self.points, lam=self.lam)
-
-        a = a.reshape(a.shape + (1,) * self.kernel.d)
-        b = b.reshape(tuple([b.shape[0]]) + (1,) * self.kernel.d + tuple([b.shape[1]]))
-        c = c.reshape((1,) * self.kernel.d + c.shape)
+        a = a.reshape(a.shape + (1,) * d_dim)
+        b = b.reshape((n,) + (1,) * d_dim + (d_dim,))
+        c = c.reshape((1,) * d_dim + c.shape)
         pts = np.array(self.points.reshape((n,) + (1,) * d_dim + (d_dim,)))
         def f(x, a_=a, b_=b, c_=c, d_=d, points=pts, show=False):
             """
@@ -148,9 +141,8 @@ class Patch:
             return value
         f.points = self.points
         f.pts = pts
-        if self.normals is not None:
-            f.normals = self.normals
-        else:
+        f.normals = self.normals
+        if f.normals is None and self.solver is not None:
             f.normals = self.solver.get_normals()
         f.dimensions = d_dim
         f.min = np.min(self.points, axis=0)
@@ -161,7 +153,4 @@ class Patch:
         f.b = b
         f.c = c
         f.d = d
-        # attach normals when available to support serialization
-        if getattr(self, 'normals', None) is not None:
-            f.normals = self.normals
         return f
