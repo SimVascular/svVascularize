@@ -110,17 +110,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          endpoint="repos/$GITHUB_REPOSITORY/environments/$DESTINATION"
-          if ! settings=$(gh api "$endpoint"); then
-            echo "::error::Cannot read the $DESTINATION environment. Check its setup in docs/PYPI_RELEASE.md."
-            exit 1
-          fi
-          if ! jq -e '.deployment_branch_policy.custom_branch_policies == true' <<< "$settings" >/dev/null ||
-             ! gh api "$endpoint/deployment-branch-policies" | jq -e '
-               .total_count == 1 and .branch_policies[0].type == "branch" and .branch_policies[0].name == "main"
-             ' >/dev/null; then
-            echo "::error::Restrict the $DESTINATION environment to the main branch only."
-            exit 1
+          check_environment() {
+            local endpoint="repos/$GITHUB_REPOSITORY/environments/$1"
+            if ! gh api "$endpoint" | jq -e '.deployment_branch_policy.custom_branch_policies == true' >/dev/null ||
+               ! gh api "$endpoint/deployment-branch-policies" | jq -e '
+                 .total_count == 1 and .branch_policies[0].type == "branch" and .branch_policies[0].name == "main"
+               ' >/dev/null; then
+              echo "::error::Configure the $1 environment for the main branch only. See docs/PYPI_RELEASE.md."
+              exit 1
+            fi
+          }
+          check_environment "$DESTINATION"
+          if [[ "$DESTINATION" == pypi ]]; then
+            check_environment release
           fi
 
       - name: Check version availability before building
@@ -277,11 +279,39 @@ jobs:
           path: release/
           if-no-files-found: error
 
+  check_release_app:
+    if: github.event_name == 'workflow_dispatch' && needs.prepare_release.outputs.destination == 'pypi'
+    needs: prepare_release
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: {}
+    steps:
+      - &release-app-token
+        name: Create a release token for this repository
+        id: release-app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Confirm the token can access only this repository
+        env:
+          GH_TOKEN: ${{ steps.release-app.outputs.token }}
+        run: |
+          set -eo pipefail
+          gh api installation/repositories | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .total_count == 1 and .repositories[0].full_name == $repo
+          '
+
   publish:
+    # Only TestPyPI can proceed when the App check is skipped.
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      (needs.prepare_release.outputs.destination == 'testpypi' || needs.prepare_release.outputs.destination == 'pypi')
-    needs: [prepare_release, validate]
+      github.event_name == 'workflow_dispatch' && !cancelled() &&
+      needs.prepare_release.result == 'success' && needs.validate.result == 'success' &&
+      (needs.prepare_release.outputs.destination == 'testpypi' ||
+       (needs.prepare_release.outputs.destination == 'pypi' && needs.check_release_app.result == 'success'))
+    needs: [prepare_release, validate, check_release_app]
     runs-on: ubuntu-latest
     environment: ${{ needs.prepare_release.outputs.destination }}
     permissions:
@@ -338,6 +368,7 @@ jobs:
           attestations: true
 
   verify_upload:
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     needs: [prepare_release, validate, publish]
     runs-on: ubuntu-latest
     steps:
@@ -361,23 +392,28 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && needs.prepare_release.outputs.destination == 'pypi'
     needs: [prepare_release, validate, verify_upload]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    environment: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - *download-distributions
-      - *setup-python
+      - *release-app-token
 
       - name: Recheck PyPI, record the version and finish the GitHub release
         env:
           CURRENT_VERSION: ${{ needs.prepare_release.outputs.current_version }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
           GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.release-app.outputs.token }}
+          APP_SLUG: ${{ steps.release-app.outputs.app-slug }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python .github/scripts/github_release.py
+          set -euo pipefail
+          gh auth setup-git
+          bot="${APP_SLUG}[bot]"
+          bot_id=$(gh api "users/$bot" --jq .id)
+          git config user.name "$bot"
+          git config user.email "$bot_id+$bot@users.noreply.github.com"
+          python3 .github/scripts/github_release.py

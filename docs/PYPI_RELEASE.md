@@ -48,6 +48,29 @@ can leave a partial release. Only the `publish` job receives `id-token: write`.
 It exchanges the GitHub identity for short-lived credentials and has no
 repository write access. The workflow needs no package index secrets.
 
+## Configure release recording
+
+Before the first production upload, create a dedicated GitHub App with
+**Contents: Read and write** as its only requested permission. Disable webhooks
+and install it only on `SimVascular/svVascularize`.
+
+Create a `release` environment with the same `main` branch restriction as
+`pypi`. Set its `RELEASE_APP_CLIENT_ID` variable to the App's client ID and
+its `RELEASE_APP_PRIVATE_KEY` secret to the full PEM private key. Keep the key
+in this environment only.
+
+Before uploading to PyPI, `check_release_app` requests write access and checks
+the token's repository scope. After `verify_upload` succeeds, `github_release`
+requests a fresh token to push the version and tag and publish the release.
+Builds, package uploads and TestPyPI runs never receive the App key.
+
+To prepare branch protection, set `RELEASE_APP_ID` to the numeric App ID and run
+`jq -nc --argjson app_id "$RELEASE_APP_ID" -f .github/rulesets/main.jq`.
+Each line is a disabled ruleset for the GitHub REST API. Before activation,
+confirm the `Smoke tests` result on passing and failing pull requests and
+check the App's bypass permissions. A valid token alone does not guarantee
+that the version push will succeed.
+
 ## Verify a release
 
 1. Run `build-only` first. Packaging pull requests also run in this mode.
