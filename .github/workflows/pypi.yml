@@ -222,7 +222,7 @@ jobs:
             python .github/scripts/validate_linux_wheel.py "$wheel"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cibw-wheels-${{ matrix.package }}-${{ matrix.platform.runner }}
           path: dist/*.whl
@@ -243,7 +243,7 @@ jobs:
       - name: Build sdist
         run: python -m build --sdist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cibw-sdist
           path: dist/*.tar.gz
@@ -256,7 +256,7 @@ jobs:
       artifact_id: ${{ steps.distributions.outputs.artifact-id }}
     steps:
       - *checkout-source
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: cibw-*
           path: release/dist
@@ -273,7 +273,7 @@ jobs:
           python -m twine check --strict release/dist/*
 
       - id: distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: python-distributions
           path: release/
