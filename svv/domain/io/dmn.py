@@ -132,6 +132,8 @@ def write_dmn(domain, path: Union[str, os.PathLike], include_boundary: bool = Fa
         "PTS": domain.PTS.reshape(sample_shape + (d,)),
         "firsts": _compute_firsts_from_pts(domain.PTS),
     }
+    if domain._patch_depths is not None:
+        arrays["patch_depths"] = domain._patch_depths
 
     # Prefer solved normals, then fall back to patches restored from a file.
     sources = domain.functions if len(domain.functions) == n_patches else domain.patches
@@ -258,7 +260,8 @@ def read_dmn(path: Union[str, os.PathLike]):
 
     # Rebuild function k-d tree from representative points
     firsts = np.asarray(data["firsts"], dtype=np.float64)
-    dom.function_tree = cKDTree(firsts)
+    dom._patch_depths = data.get("patch_depths")
+    dom._build_function_tree(firsts)
 
     # Restore meta
     dom.random_seed = meta.get("random_seed", None)
