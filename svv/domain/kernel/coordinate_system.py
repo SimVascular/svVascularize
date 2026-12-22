@@ -120,7 +120,11 @@ def cart2sph(cart):
     for i in range(n):
         sph[i, 0] = np.linalg.norm(cart[i, :])
         for j in range(d - 2):
-            sph[i, j + 1] = np.arccos(cart[i, j] / np.linalg.norm(cart[i, j:]))
+            radius = np.linalg.norm(cart[i, j:])
+            if radius == 0:
+                # At a pole the remaining angles are arbitrary. Leave them zero.
+                break
+            sph[i, j + 1] = np.arccos(cart[i, j] / radius)
         if np.linalg.norm(cart[i, -2:]) == 0:
             sph[i, -1] = 0
         elif cart[i, -1] >= 0:

@@ -1,7 +1,7 @@
 import numpy as np
 import pyvista as pv
 from scipy.spatial import cKDTree
-from svv.domain.patch import Patch
+from svv.domain.patch import Patch, _prepare_queries
 from svv.domain.routines.allocate import allocate
 from svv.domain.routines.discretize import contour
 from svv.domain.io.read import read
@@ -12,6 +12,7 @@ from svv.domain.routines.boolean import boolean
 # from svtoolkit.tree.utils.KDTreeManager import KDTreeManager
 from svv.tree.utils.TreeManager import KDTreeManager, USearchTree
 from time import perf_counter
+from typing import Optional
 from tqdm import trange, tqdm
 from sklearn.neighbors import BallTree
 import random
@@ -150,31 +151,30 @@ class Domain(object):
         Set the data for the domain from point-wise data
         or a PyVista object.
         """
-        if len(args) == 0:
+        if not args:
             raise ValueError("No data provided.")
-        elif len(args) == 1:
-            if isinstance(args[0], np.ndarray):
-                self.points = args[0]
-                self.normals = None
-                self.n = self.points.shape[0]
-                self.d = self.points.shape[1]
-            elif 'pyvista' in str(args[0].__class__):
-                boundary = args[0]
-                if isinstance(boundary, pv.UnstructuredGrid):
-                    boundary = boundary.extract_surface()
-                points, normals, n, d = read(boundary, **kwargs)
-                self.original_boundary = boundary.copy(deep=True)
-                self.points = points
-                self.normals = normals
-                self.n = n
-                self.d = d
-        elif len(args) == 2:
-            self.points = args[0]
-            self.normals = args[1]
-            self.n = self.points.shape[0]
-            self.d = self.points.shape[1]
-        else:
+        if len(args) > 2:
             raise ValueError("Too many arguments.")
+        if len(args) == 1 and isinstance(args[0], pv.DataSet):
+            boundary = args[0]
+            if isinstance(boundary, pv.UnstructuredGrid):
+                boundary = boundary.extract_surface()
+            self.points, self.normals, self.n, self.d = read(boundary, **kwargs)
+            self.original_boundary = boundary.copy(deep=True)
+            return None
+
+        points = np.asarray(args[0], dtype=np.float64)
+        if points.ndim != 2 or points.shape[1] < 2:
+            raise ValueError("Expected points of shape (n, d) with d >= 2.")
+        normals = None
+        if len(args) == 2 and args[1] is not None:
+            normals = np.asarray(args[1], dtype=np.float64)
+            if normals.shape != points.shape:
+                raise ValueError("Normals must have the same shape as points.")
+        self.points = points
+        self.normals = normals
+        self.n, self.d = points.shape
+        self.original_boundary = None
         return None
 
     def set_random_seed(self, seed):
@@ -198,7 +198,7 @@ class Domain(object):
                feature_angle: float = 30,
                progress_callback=None, *,
                tangent_angle: float = 15,
-               pca_neighbors: int = 40) -> None:
+               pca_neighbors: Optional[int] = None) -> None:
         """
         Partition input data into spatial patches and initialize Patch objects.
 
@@ -228,7 +228,7 @@ class Domain(object):
             edge and the tangent plane at each endpoint. Default 15.
         pca_neighbors : int, optional
             Samples per local plane fit when normals are absent, including
-            the center. Default 40.
+            the center. Defaults to the larger of 40 and the point dimension.
 
         Side Effects
         ------------
@@ -271,6 +271,8 @@ class Domain(object):
 
         self.patches = []
         report(0.0, "Preparing domain patches...", force=True)
+        if pca_neighbors is None:
+            pca_neighbors = max(40, self.d)
         patch_data = allocate(self.points, self.normals,
                               min_patch_size=min_patch_size,
                               max_patch_size=max_patch_size,
@@ -352,15 +354,13 @@ class Domain(object):
             Higher values yield finer boundaries at increased cost. Default 25.
         skip_boundary : bool, optional
             When True, skip building boundary and interior mesh artifacts and
-            only assemble fast‑evaluation structures. Default False.
+            only assemble fast‑evaluation structures. Above three dimensions,
+            build always stops after assembling the interpolant.
         interior_kwargs : dict, optional
             Additional keyword arguments forwarded to get_interior(), including
             TetGen options and remeshing fallback controls.
         """
-        # If this Domain was loaded from a .dmn file, it already has
-        # A/B/C/D/PTS and possibly a function_tree. In that case, skip
-        # rebuilding from patches (which will be empty) and only ensure
-        # downstream artifacts as requested.
+        skip_boundary = skip_boundary or self.d > 3
         last_progress = 0.0
 
         def report(progress=None, label=None, indeterminate=None, force=False):
@@ -394,13 +394,12 @@ class Domain(object):
         if len(getattr(self, 'patches', [])) == 0 and hasattr(self, 'PTS'):
             report(0.0, "Rebuilding cached domain structures...", force=True)
             if getattr(self, 'function_tree', None) is None:
-                pts = self.PTS.reshape(len(self.PTS), -1, self.d)
                 # Find the first non-NaN point per patch
                 firsts = []
-                for i in range(pts.shape[0]):
-                    valid = np.any(~np.isnan(pts[i]), axis=1)
+                for pts in self.PTS:
+                    valid = np.any(~np.isnan(pts), axis=1)
                     if np.any(valid):
-                        firsts.append(pts[i][np.argmax(valid)])
+                        firsts.append(pts[np.argmax(valid)])
                 if len(firsts) == 0:
                     raise ValueError("Loaded domain lacks valid PTS to rebuild function_tree.")
                 self.function_tree = cKDTree(np.asarray(firsts))
@@ -442,13 +441,12 @@ class Domain(object):
         self.function_tree = cKDTree(np.array(firsts))
         self.functions = functions
 
-        # Match the grid axes in Patch.build() and pad only the sample axis.
-        grid_shape = (1,) * self.d
-        point_shape = (total_patches, max(len(f.points) for f in functions)) + grid_shape
+        # Pad the sample axis. Each point or vector has one coordinate axis.
+        point_shape = (total_patches, max(len(f.points) for f in functions))
         self.A = np.full(point_shape, np.nan)
         self.B = np.full(point_shape + (self.d,), np.nan)
-        self.C = np.empty((total_patches,) + grid_shape + (self.d,))
-        self.D = np.empty((total_patches,) + grid_shape)
+        self.C = np.empty((total_patches, self.d))
+        self.D = np.empty(total_patches)
         self.PTS = np.full_like(self.B, np.nan)
         for i, function in enumerate(functions):
             n = len(function.points)
@@ -474,13 +472,7 @@ class Domain(object):
         return None
 
     def __call__(self, points, **kwargs):
-        """
-        Evaluate the implicit function at a point or set of points.
-        :param points:
-        :param k:
-        :param tolerance:
-        :return:
-        """
+        """Evaluate points of shape (..., d) and return values of shape (..., 1)."""
         return self.evaluate_fast(points, **kwargs)
 
     def _build_composite_function_tree(self):
@@ -566,9 +558,9 @@ class Domain(object):
             )
         if self.function_tree is None:
             raise ValueError("Domain not built.")
-        if self.points.shape[1] != self.d:
-            raise ValueError("Dimension mismatch.")
-        values = np.zeros((points.shape[0], 1))
+        points, output_shape = _prepare_queries(points, self.d)
+        if not len(points):
+            return np.empty(output_shape)
         dists, indices_first = self.function_tree.query(points, k=1)
         dists_first = dists.reshape(-1, 1)[:, -1].flatten()
         indices = self.function_tree.query_ball_point(points, dists_first + tolerance * dists_first)
@@ -603,8 +595,7 @@ class Domain(object):
             print("Point: ", points[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten(), :])
             print("Inds: ", inds[np.argwhere(np.all(inds_mask.mask, axis=1)).flatten() ,:])
         # Broadcast each query over its selected patches and their sample points.
-        queries = points.reshape((len(points), 1) + self.C.shape[1:])
-        diff = queries[:, :, None] - self.PTS[inds]
+        diff = points[:, None, None, :] - self.PTS[inds]
         diff_2 = np.nansum(np.square(diff), axis=-1)
         if show:
             print("Diff: ", diff)
@@ -619,12 +610,11 @@ class Domain(object):
         if show:
             print("A + B Value: ", value)
         # C Value
-        value += np.nansum(self.C[inds] * queries, axis=-1)
+        value += np.nansum(self.C[inds] * points[:, None, :], axis=-1)
         if show:
             print("A + B + C Value: ", value)
         # D Value
         value += self.D[inds]
-        value = value.reshape(inds.shape)
         if show:
             print("A + B + C + D Value: ", value)
         if show:
@@ -645,8 +635,8 @@ class Domain(object):
         values = np.zeros((points.shape[0], 1))
         values[sign.ravel() > 0, 0] = np.nanmax(value[sign.ravel() > 0, :], axis=1)
         values[sign.ravel() <= 0, 0] = np.nanmin(np.abs(value[sign.ravel() <= 0, :]), axis=1)
-        values = np.tanh(sign.ravel() * np.sqrt(np.sum(np.square(values), axis=1)) / normalize_scale).reshape(-1, 1)
-        return values
+        values = np.tanh(sign.ravel() * np.sqrt(np.sum(np.square(values), axis=1)) / normalize_scale)
+        return values.reshape(output_shape)
 
     def evaluate(self, points, k=1, normalize=True, tolerance=np.finfo(float).eps * 10, layer=None, show=False):
         """
@@ -657,12 +647,14 @@ class Domain(object):
         :param tolerance:
         :return:
         """
-        if getattr(self, '_composite_operation', None) is not None:
-            return self._evaluate_composite(
+        # Loaded domains have coefficients but no patch functions until build().
+        if not self.functions:
+            return self.evaluate_fast(
                 points, k=k, normalize=normalize, tolerance=tolerance, show=show
             )
         if self.function_tree is None:
             raise ValueError("Domain not built.")
+        points, output_shape = _prepare_queries(points, self.d)
         values = np.zeros((points.shape[0], 1))
         dists, indices_first = self.function_tree.query(points, k=1)
         dists_first = dists.reshape(-1, 1)[:, -1].flatten()
@@ -740,7 +732,7 @@ class Domain(object):
                 #partition = weights[idx] / np.sum(weights[idx])
                 value = np.tanh(sign*np.sqrt(np.sum(np.square(tmp_value[idx][jdx])))/normalize_scale)
                 values[i] = value
-        return values
+        return values.reshape(output_shape)
 
     def within(self, points, level=0, **kwargs):
         """
@@ -751,11 +743,13 @@ class Domain(object):
         values = self.__call__(points, **kwargs)
         return values <= level
 
+    def _check_mesh_dimension(self):
+        if self.points is None or self.d not in (2, 3):
+            raise ValueError("Boundary extraction and meshing require a 2D or 3D domain.")
+
     def get_boundary(self, resolution, **kwargs):
-        """
-        Descretize the domain into a set of points.
-        """
-        get_largest = kwargs.get('get_largest', True)
+        """Extract the boundary curve or surface of a 2D or 3D domain."""
+        self._check_mesh_dimension()
         if isinstance(self.original_boundary, type(None)):
             self.boundary, self.grid = contour(self.__call__, self.points, resolution)
         else:
@@ -803,6 +797,7 @@ class Domain(object):
         mesh : PyMesh mesh object
             The tetrahedralized mesh.
         """
+        self._check_mesh_dimension()
         if self.boundary is None:
             raise ValueError("Boundary not defined. Call get_boundary() method first.")
         if self.points.shape[1] == 2:
@@ -814,7 +809,7 @@ class Domain(object):
             self.characteristic_length = _mesh.area**(1/self.points.shape[1])
             self.area = _mesh.area
             self.volume = 0.0
-        elif self.points.shape[1] == 3:
+        else:
             tetgen_options = dict(kwargs)
             tetgen_options["return_surface"] = True
             _mesh, nodes, vertices, selected_surface = tetrahedralize(
@@ -831,8 +826,6 @@ class Domain(object):
             self.characteristic_length = _mesh.volume**(1/self.points.shape[1])
             self.area = _mesh.area
             self.volume = _mesh.volume
-        else:
-            raise ValueError("Only 2D and 3D domains are supported.")
         self.mesh_tree = cKDTree(_mesh.cell_centers().points[:, :self.points.shape[1]], leafsize=4)
         self.mesh_tree_2 = BallTree(_mesh.cell_centers().points[:, :self.points.shape[1]])
         self.mesh = _mesh
@@ -846,15 +839,13 @@ class Domain(object):
             delaunay = delaunay.delaunay_2d(offset=2*np.linalg.norm(np.max(self.points, axis=0) -
                                                                     np.min(self.points, axis=0)))
             self.convexity = self.mesh.area / delaunay.area
-        elif self.points.shape[1] == 3:
+        else:
             delaunay = pv.PolyData()
             delaunay.points = np.unique(self.points, axis=0)
             delaunay = delaunay.delaunay_3d(offset=2*np.linalg.norm(np.max(self.points, axis=0) -
                                                                     np.min(self.points, axis=0)))
             self.convexity = self.mesh.volume / delaunay.volume
             self._set_boundary_mesh(selected_surface)
-        else:
-            raise ValueError("Only 2D and 3D domains are supported.")
         return _mesh
 
     def get_interior_points(self, n, tree=None, volume_threshold=None,

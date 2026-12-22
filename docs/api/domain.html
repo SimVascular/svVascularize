@@ -58,8 +58,8 @@
             </p>
             <p>
                 Domains can be created from point clouds, PyVista objects, or by combining existing domains using
-                set operations. The class provides implicit function evaluation, boundary extraction, and interior
-                mesh generation capabilities.
+                set operations. Point clouds support interpolation in any dimension <code>d ≥ 2</code>.
+                Boundary extraction and interior meshing are available in 2D and 3D.
             </p>
         </div>
 
@@ -202,7 +202,7 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                             <tr>
                                 <td><code>d</code></td>
                                 <td>int</td>
-                                <td>Spatial dimension (2 or 3)</td>
+                                <td>Number of coordinates per point (at least 2)</td>
                             </tr>
                             <tr>
                                 <td><code>characteristic_length</code></td>
@@ -252,7 +252,7 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
 
                         <div class="api-method">
                             <div class="api-method-signature">
-                                <code>create(min_patch_size=10, max_patch_size=20, overlap=0.2, feature_angle=30, progress_callback=None, *, tangent_angle=15, pca_neighbors=40)</code>
+                                <code>create(min_patch_size=10, max_patch_size=20, overlap=0.2, feature_angle=30, progress_callback=None, *, tangent_angle=15, pca_neighbors=None)</code>
                             </div>
                             <p>Create overlapping surface patches. When the input has no normals, patches grow along edges that follow local tangent planes fitted by PCA.</p>
                             <div class="api-method-params">
@@ -264,7 +264,7 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                                     <li><code>feature_angle</code> limits the angle in degrees between supplied normals or, when normals are absent, between local tangent planes.</li>
                                     <li><code>progress_callback</code> receives the progress fraction, status text and indeterminate flag.</li>
                                     <li>Without normals, <code>tangent_angle</code> limits the angle in degrees between an edge and the tangent plane at each endpoint.</li>
-                                    <li>Without normals, <code>pca_neighbors</code> sets the sample count for each local plane fit, including the center point.</li>
+                                    <li>Without normals, <code>pca_neighbors</code> sets the sample count for each local plane fit, including the center point. The default is <code>max(40, d)</code>.</li>
                                 </ul>
                             </div>
                         </div>
@@ -287,7 +287,7 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                             <div class="api-method-signature">
                                 <code>build(resolution=25, skip_boundary=False)</code>
                             </div>
-                            <p>Build the implicit function describing the domain and optionally extract boundary/mesh artifacts.</p>
+                            <p>Build the implicit function. Above three dimensions, <code>build()</code> skips boundary extraction and meshing automatically.</p>
                             <div class="api-method-params">
                                 <h4>Parameters</h4>
                                 <ul>
@@ -310,14 +310,14 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                             <div class="api-method-params">
                                 <h4>Parameters</h4>
                                 <ul>
-                                    <li><code>points</code> (np.ndarray): Points to evaluate (m×d array)</li>
+                                    <li><code>points</code> accepts a single point, batch or grid of shape <code>(..., d)</code>.</li>
                                     <li><code>k</code> (int, default=1): Number of nearest patches to consider</li>
                                     <li><code>normalize</code> (bool, default=True): Normalize output values</li>
                                     <li><code>tolerance</code> (float): Tolerance for patch selection</li>
                                 </ul>
                                 <h4>Returns</h4>
                                 <ul>
-                                    <li><code>values</code> (np.ndarray): Implicit function values (m×1 array)</li>
+                                    <li>The result has shape <code>(..., 1)</code>, with one value per point.</li>
                                 </ul>
                             </div>
                         </div>
@@ -448,8 +448,8 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                 <section id="persistence" class="api-section">
                     <h2>Persistence (Save/Load)</h2>
 
-                    <p>Domains can be saved to and loaded from <code>.dmn</code> files, allowing you to preserve
-                    expensive implicit function computations and share domain configurations.</p>
+                    <p>Files in <code>.dmn</code> format preserve the interpolant in every supported dimension.
+                    You can evaluate a loaded domain immediately, even when you omit patch normals.</p>
 
                     <div class="api-method">
                         <div class="api-method-signature">
@@ -551,6 +551,22 @@ difference_domain = domain1 - domain2</code></pre>
                 <!-- Examples Section -->
                 <section id="examples" class="api-section">
                     <h2>Examples</h2>
+
+                    <div class="api-example">
+                        <h3>Interpolating in Four Dimensions</h3>
+                        <pre data-copy><code class="language-python">import numpy as np
+from svv.domain import Domain
+
+# Sample the unit hypersphere at both ends of each coordinate axis.
+points = np.vstack((np.eye(4), -np.eye(4)))
+domain = Domain(points, points)
+domain.create(feature_angle=180, overlap=1)
+domain.solve()
+domain.build()
+
+queries = np.array([[0, 0, 0, 0], [0, 0, 0, 1.5]])
+values = domain(queries)  # shape (2, 1)</code></pre>
+                    </div>
 
                     <div class="api-example">
                         <h3>Creating a Domain from STL File</h3>
