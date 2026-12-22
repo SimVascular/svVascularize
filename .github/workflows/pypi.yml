@@ -286,7 +286,8 @@ jobs:
     environment: release
     permissions: {}
     steps:
-      - name: Create a release token for this repository
+      - &release-app-token
+        name: Create a release token for this repository
         id: release-app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
@@ -391,23 +392,28 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && needs.prepare_release.outputs.destination == 'pypi'
     needs: [prepare_release, validate, verify_upload]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    environment: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - *download-distributions
-      - *setup-python
+      - *release-app-token
 
       - name: Recheck PyPI, record the version and finish the GitHub release
         env:
           CURRENT_VERSION: ${{ needs.prepare_release.outputs.current_version }}
           RELEASE_VERSION: ${{ needs.prepare_release.outputs.release_version }}
           GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.release-app.outputs.token }}
+          APP_SLUG: ${{ steps.release-app.outputs.app-slug }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python .github/scripts/github_release.py
+          set -euo pipefail
+          gh auth setup-git
+          bot="${APP_SLUG}[bot]"
+          bot_id=$(gh api "users/$bot" --jq .id)
+          git config user.name "$bot"
+          git config user.email "$bot_id+$bot@users.noreply.github.com"
+          python3 .github/scripts/github_release.py
