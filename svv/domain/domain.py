@@ -587,14 +587,22 @@ class Domain(object):
         # A nearby patch center can lie on the opposite side of a thin wall.
         # Intersect with cavity exteriors and union with solids inside them.
         layers = self._layer_trees or [(self.function_tree, None)]
-        values = self._evaluate_layer(points, *layers[0], tolerance, show)
-        for depth, (tree, ids) in enumerate(layers[1:], start=1):
-            layer = self._evaluate_layer(points, tree, ids, tolerance, show)
-            combine = np.maximum if depth % 2 else np.minimum
-            values = combine(values, layer)
+        # Target 512 KiB per (query, sample, coordinate) array before ties.
+        batch_size = max(1, (512 * 1024) // self.PTS[0].nbytes)
+        values = np.empty(len(points), dtype=np.result_type(points, self.PTS, self.A))
+        for start in range(0, len(points), batch_size):
+            batch = slice(start, start + batch_size)
+            result = values[batch]
+            result[:] = self._evaluate_layer(points[batch], *layers[0], tolerance, show)
+            for depth, (tree, ids) in enumerate(layers[1:], start=1):
+                layer = self._evaluate_layer(points[batch], tree, ids, tolerance, show)
+                combine = np.maximum if depth % 2 else np.minimum
+                combine(result, layer, out=result)
+        if np.isnan(values).any():
+            raise ValueError("All values are NaN in rows {}".format(np.flatnonzero(np.isnan(values))))
         if normalize:
             values /= np.linalg.norm(np.ptp(self.points, axis=0))
-        return np.tanh(values).reshape(output_shape)
+        return np.tanh(values, out=values).reshape(output_shape)
 
     def _evaluate_layer(self, points, tree, ids, tolerance, show):
         """Evaluate the nearest patch, taking the maximum across ties."""
@@ -643,10 +651,7 @@ class Domain(object):
         value += self.D[inds]
         if show:
             print("A + B + C + D Value: ", value)
-        values = np.fmax.reduceat(value, np.cumsum(counts) - counts) if tied.any() else value
-        if np.isnan(values).any():
-            raise ValueError("All values are NaN in rows {}".format(np.flatnonzero(np.isnan(values))))
-        return values
+        return np.fmax.reduceat(value, np.cumsum(counts) - counts) if tied.any() else value
 
     def evaluate(self, points, k=1, normalize=True, tolerance=np.finfo(float).eps * 10, layer=None, show=False):
         """
