@@ -4,7 +4,7 @@ from scipy.spatial import cKDTree
 from svv.domain.patch import Patch, _prepare_queries
 from svv.domain.routines.allocate import allocate
 from svv.domain.routines.orient import orient_patches
-from svv.domain.routines.discretize import contour
+from svv.domain.routines.discretize import closed_surfaces, contour
 from svv.domain.io.read import read
 from svv.domain.routines.tetrahedralize import tetrahedralize, triangulate
 from svv.domain.routines.c_sample import pick_from_tetrahedron, pick_from_triangle, pick_from_line
@@ -745,7 +745,7 @@ class Domain(object):
             raise ValueError("Boundary extraction and meshing require a 2D or 3D domain.")
 
     def get_boundary(self, resolution, **kwargs):
-        """Extract the boundary curve or surface of a 2D or 3D domain."""
+        """Extract the largest 2D curve or all closed 3D boundary surfaces."""
         self._check_mesh_dimension()
         if isinstance(self.original_boundary, type(None)):
             self.boundary, self.grid = contour(self.__call__, self.points, resolution)
@@ -755,8 +755,10 @@ class Domain(object):
             else:
                 self.boundary = self.original_boundary
             _, self.grid = contour(self.__call__, self.points, resolution)
-        self.boundary = self.boundary.connectivity(extraction_mode='largest')
-        self._set_boundary_mesh(self.boundary)
+        if self.d == 2:
+            self._set_boundary_mesh(self.boundary.connectivity(extraction_mode='largest'))
+        else:
+            self._set_boundary_mesh(closed_surfaces(self.boundary))
         return self.boundary, self.grid
 
     def _set_boundary_mesh(self, boundary):

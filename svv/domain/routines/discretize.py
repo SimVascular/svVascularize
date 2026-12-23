@@ -64,6 +64,19 @@ def boundaries(domain, **kwargs):
     pass
 
 
+def closed_surfaces(surface):
+    """Keep closed shells and discard open fragments of the contour."""
+    connected = surface.connectivity()
+    edges = connected.extract_feature_edges(feature_edges=False, manifold_edges=False)
+    if not edges.n_cells:
+        return connected
+    open_cells = np.isin(connected.cell_data["RegionId"], edges.cell_data["RegionId"])
+    if open_cells.all():
+        # Leave the largest open surface available for the existing repair path.
+        return surface.connectivity(extraction_mode="largest")
+    return connected.remove_cells(open_cells)
+
+
 def threshold_2d(function, resolution, origin, scale, upper, lower):
     """
     This function uses thresholding techniques to
