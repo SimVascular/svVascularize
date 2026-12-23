@@ -1,6 +1,5 @@
 import numpy as np
 import pyvista as pv
-from skimage.measure import marching_cubes
 
 # Import only the required VTK classes from vtkmodules to avoid
 # pulling in optional IO backends (e.g., NetCDF) via umbrella import.
@@ -271,12 +270,12 @@ def marching_squares(function, grid, origin, value=0.0):
     mesh = marching_squares_filter.GetOutput()
     return mesh
 
-#def marching_cubes(function, grid, origin, value=0.0):
-#    pass
 
-def contour(function, points, resolution, value=0.0, buffer=1.5):
+def contour(function, points, resolution, value=0.0, buffer=None):
     n_dim = points.shape[1]
     if n_dim == 2:
+        if buffer is None:
+            buffer = 1.5
         bounds = [np.min(points[:, 0]), np.max(points[:, 0]),
                   np.min(points[:, 1]), np.max(points[:, 1])]
         origin = [(bounds[1]+bounds[0])/2,
@@ -289,42 +288,15 @@ def contour(function, points, resolution, value=0.0, buffer=1.5):
         mesh.point_data["values"] = function(mesh.points[:, :2])
         boundary = mesh.contour([value])
     elif n_dim == 3:
-        bounds = [np.min(points, axis=0), np.max(points, axis=0)]
-        bounds_range = np.abs(bounds[1] - bounds[0])*buffer
-        x = np.linspace(bounds[0][0] - bounds_range[0], bounds[1][0] + bounds_range[0], resolution)
-        y = np.linspace(bounds[0][1] - bounds_range[1], bounds[1][1] + bounds_range[1], resolution)
-        z = np.linspace(bounds[0][2] - bounds_range[2], bounds[1][2] + bounds_range[2], resolution)
-        x, y, z = np.meshgrid(x, y, z, indexing="ij")
-        strucutrured_grid = pv.StructuredGrid(x, y, z)
-        strucutrured_grid.point_data["values"] = function(strucutrured_grid.points)
-        boundary = strucutrured_grid.contour([value])
-        mesh = strucutrured_grid
-        """
-        origin = (bounds[1] + bounds[0]) / 2
-        ranges = (bounds[1] - bounds[0])*buffer
-        spacing = ranges / resolution
-        dimensions = [resolution, resolution, resolution]
-        #origin = np.array(origin) - np.array(ranges)/2
-        mesh = pv.ImageData(spacing=spacing, dimensions=dimensions, origin=origin)
-        grid = np.mgrid[origin[0] - ranges[0]/2:origin[0] + ranges[0]/2:resolution*1j,
-                        origin[1] - ranges[1]/2:origin[1] + ranges[1]/2:resolution*1j,
-                        origin[2] - ranges[2]/2:origin[2] + ranges[2]/2:resolution*1j]
-        grid = grid.reshape(3, -1).T
-        values = function(grid)
-        values = values.reshape(resolution, resolution, resolution)
-        mesh.point_data["values"] = values.flatten()
-        #boundary = mesh.contour([value], method="flying_edges")
-        verts, faces, normals, _ = marching_cubes(values, level=value, spacing=spacing,
-                                                  allow_degenerate=False)
-        offset = (verts.max(axis=0) + verts.min(axis=0)) / 2
-        shift = (origin - offset)
-        verts = (verts) + shift
-        face_data = np.zeros((faces.shape[0], 4), dtype=int)
-        face_data[:, 0] = 3
-        face_data[:, 1:] = faces
-        boundary = pv.PolyData(verts, face_data)
-        boundary.point_data["values"] = function(verts).flatten()
-        """
+        padding = 0.1 if buffer is None else buffer
+        if np.ndim(padding) or not np.isfinite(padding) or padding < 0:
+            raise ValueError("padding must be a finite, nonnegative fraction.")
+        lower, upper = points.min(axis=0), points.max(axis=0)
+        margin = (upper - lower) * padding
+        axes = np.linspace(lower - margin, upper + margin, resolution).T
+        mesh = pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij"))
+        mesh.point_data["values"] = function(mesh.points)
+        boundary = mesh.contour([value])
     else:
         boundary = None
         mesh = None
