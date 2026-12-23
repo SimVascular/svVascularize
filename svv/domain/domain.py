@@ -598,21 +598,29 @@ class Domain(object):
 
     def _evaluate_layer(self, points, tree, ids, tolerance, show):
         """Evaluate the nearest patch, taking the maximum across ties."""
-        dists, nearest = tree.query(points)
-        indices = tree.query_ball_point(points, dists + tolerance * dists)
-        for i, neighbors in enumerate(indices):
-            if not neighbors:
-                neighbors.append(nearest[i])
-        # A query at a shell's center can tie every patch. Only expand ties.
-        counts = np.fromiter(map(len, indices), dtype=np.intp)
-        inds = np.concatenate(indices)
+        distances, nearest = tree.query(points, k=2)
+        dists, inds = distances[:, 0], nearest[:, 0]
+        radii = dists + tolerance * dists
+        tied = distances[:, 1] <= radii
+        if tied.any():
+            # At a shell's center every patch can tie for the shortest distance.
+            groups = tree.query_ball_point(points[tied], radii[tied])
+            counts = np.ones(len(points), dtype=np.intp)
+            for i, group in zip(np.flatnonzero(tied), groups):
+                if not group:
+                    # Roundoff can exclude the nearest patch at zero tolerance.
+                    group.append(tree.query(points[i])[1])
+                counts[i] = len(group)
+            rows = np.repeat(np.arange(len(points)), counts)
+            inds = inds[rows]
+            inds[tied[rows]] = np.concatenate(groups)
+            points = points[rows]
         if ids is not None:
             inds = ids[inds]
         if show:
             print("Points: ", points)
             print("Indices: ", inds)
             print("Distances: ", dists)
-        points = np.repeat(points, counts, axis=0)
         diff = points[:, None, :] - self.PTS[inds]
         diff_2 = np.nansum(np.square(diff), axis=-1)
         if show:
@@ -635,7 +643,7 @@ class Domain(object):
         value += self.D[inds]
         if show:
             print("A + B + C + D Value: ", value)
-        values = np.fmax.reduceat(value, np.cumsum(counts) - counts)
+        values = np.fmax.reduceat(value, np.cumsum(counts) - counts) if tied.any() else value
         if np.isnan(values).any():
             raise ValueError("All values are NaN in rows {}".format(np.flatnonzero(np.isnan(values))))
         return values
