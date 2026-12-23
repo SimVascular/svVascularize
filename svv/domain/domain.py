@@ -587,32 +587,62 @@ class Domain(object):
         # A nearby patch center can lie on the opposite side of a thin wall.
         # Intersect with cavity exteriors and union with solids inside them.
         layers = self._layer_trees or [(self.function_tree, None)]
-        values = self._evaluate_layer(points, *layers[0], tolerance, show)
-        for depth, (tree, ids) in enumerate(layers[1:], start=1):
-            layer = self._evaluate_layer(points, tree, ids, tolerance, show)
-            combine = np.maximum if depth % 2 else np.minimum
-            values = combine(values, layer)
+        values = np.empty(len(points), dtype=np.result_type(points, self.PTS, self.A))
+        for batch in self._evaluation_batches(len(points)):
+            result = values[batch]
+            result[:] = self._evaluate_layer(points[batch], *layers[0], tolerance, show)
+            for depth, (tree, ids) in enumerate(layers[1:], start=1):
+                layer = self._evaluate_layer(points[batch], tree, ids, tolerance, show)
+                combine = np.maximum if depth % 2 else np.minimum
+                combine(result, layer, out=result)
+        if np.isnan(values).any():
+            raise ValueError("All values are NaN in rows {}".format(np.flatnonzero(np.isnan(values))))
         if normalize:
             values /= np.linalg.norm(np.ptp(self.points, axis=0))
-        return np.tanh(values).reshape(output_shape)
+        return np.tanh(values, out=values).reshape(output_shape)
+
+    def _evaluation_batches(self, count, patches_per_point=1):
+        """Target 512 KiB per (query, sample, coordinate) array."""
+        batch_size = max(1, (512 * 1024) // (self.PTS[0].nbytes * patches_per_point))
+        for start in range(0, count, batch_size):
+            yield slice(start, start + batch_size)
 
     def _evaluate_layer(self, points, tree, ids, tolerance, show):
         """Evaluate the nearest patch, taking the maximum across ties."""
-        dists, nearest = tree.query(points)
-        indices = tree.query_ball_point(points, dists + tolerance * dists)
-        for i, neighbors in enumerate(indices):
-            if not neighbors:
-                neighbors.append(nearest[i])
-        # A query at a shell's center can tie every patch. Only expand ties.
-        counts = np.fromiter(map(len, indices), dtype=np.intp)
-        inds = np.concatenate(indices)
+        distances, nearest = tree.query(points, k=2)
+        dists, inds = distances[:, 0], nearest[:, 0]
+        if show:
+            print("Distances: ", dists)
+        radii = dists + tolerance * dists
+        tied = distances[:, 1] <= radii
+        if not tied.any():
+            return self._evaluate_patches(points, inds, ids, show)
+
+        values = np.empty(len(points), dtype=np.result_type(points, self.PTS, self.A))
+        if not tied.all():
+            values[~tied] = self._evaluate_patches(points[~tied], inds[~tied], ids, show)
+        # At a shell's center every patch can tie for the shortest distance.
+        rows = np.flatnonzero(tied)
+        for batch in self._evaluation_batches(len(rows), tree.n):
+            idx = rows[batch]
+            groups = tree.query_ball_point(points[idx], radii[idx])
+            for i, group in zip(idx, groups):
+                if not group:
+                    # Roundoff can exclude the nearest patch at zero tolerance.
+                    group.append(tree.query(points[i])[1])
+            counts = np.fromiter(map(len, groups), dtype=np.intp)
+            repeated = points[np.repeat(idx, counts)]
+            candidates = self._evaluate_patches(repeated, np.concatenate(groups), ids, show)
+            values[idx] = np.fmax.reduceat(candidates, np.cumsum(counts) - counts)
+        return values
+
+    def _evaluate_patches(self, points, inds, ids, show):
+        """Evaluate one patch per point, mapping layer indices to domain indices."""
         if ids is not None:
             inds = ids[inds]
         if show:
             print("Points: ", points)
             print("Indices: ", inds)
-            print("Distances: ", dists)
-        points = np.repeat(points, counts, axis=0)
         diff = points[:, None, :] - self.PTS[inds]
         diff_2 = np.nansum(np.square(diff), axis=-1)
         if show:
@@ -635,10 +665,7 @@ class Domain(object):
         value += self.D[inds]
         if show:
             print("A + B + C + D Value: ", value)
-        values = np.fmax.reduceat(value, np.cumsum(counts) - counts)
-        if np.isnan(values).any():
-            raise ValueError("All values are NaN in rows {}".format(np.flatnonzero(np.isnan(values))))
-        return values
+        return value
 
     def evaluate(self, points, k=1, normalize=True, tolerance=np.finfo(float).eps * 10, layer=None, show=False):
         """
