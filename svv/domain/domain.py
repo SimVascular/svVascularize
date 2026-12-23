@@ -347,7 +347,7 @@ class Domain(object):
         return None
 
     def build(self, resolution: int = 25, skip_boundary: bool = False,
-              progress_callback=None, *, padding=None, **interior_kwargs) -> None:
+              progress_callback=None, *, padding=None, spacing=None, **interior_kwargs) -> None:
         """
         Assemble the global implicit function and optional boundary/mesh artifacts.
 
@@ -367,6 +367,9 @@ class Domain(object):
             build always stops after assembling the interpolant.
         padding : float, optional
             Fraction of each 3D axis span added on each side. Default 0.1.
+        spacing : float or tuple of three floats, optional
+            Physical distance between 3D grid points, uniform or per axis.
+            Overrides resolution and rounds the bounds outward to whole cells.
         interior_kwargs : dict, optional
             Additional keyword arguments forwarded to get_interior(), including
             TetGen options and remeshing fallback controls.
@@ -391,7 +394,7 @@ class Domain(object):
                 self.set_random_generator()
             if not skip_boundary:
                 report(0.65, "Extracting domain boundary...")
-                self.get_boundary(resolution, padding=padding)
+                self.get_boundary(resolution, padding=padding, spacing=spacing)
                 report(0.8, "Domain boundary extracted")
                 if self.points.shape[1] == 3:
                     report(None, "Tetrahedralizing domain interior...", True)
@@ -419,7 +422,7 @@ class Domain(object):
             report(0.35, "Cached evaluator ready")
             if not skip_boundary:
                 # Explicit grid options override the boundary and mesh saved in .dmn.
-                rebuild = padding is not None
+                rebuild = padding is not None or spacing is not None
                 has_boundary = getattr(self, 'boundary', None) is not None
                 has_mesh = (
                     getattr(self, 'mesh', None) is not None and
@@ -427,7 +430,7 @@ class Domain(object):
                 )
                 if rebuild or not has_boundary:
                     report(0.5, "Extracting domain boundary...")
-                    self.get_boundary(resolution, padding=padding)
+                    self.get_boundary(resolution, padding=padding, spacing=spacing)
                     report(0.7, "Domain boundary extracted")
                 if rebuild or not has_mesh:
                     if self.points.shape[1] == 3:
@@ -471,7 +474,7 @@ class Domain(object):
             self.set_random_generator()
         if not skip_boundary:
             report(0.65, "Extracting domain boundary...")
-            self.get_boundary(resolution, padding=padding)
+            self.get_boundary(resolution, padding=padding, spacing=spacing)
             report(0.8, "Domain boundary extracted")
             if self.points.shape[1] == 3:
                 report(None, "Tetrahedralizing domain interior...", True)
@@ -746,15 +749,16 @@ class Domain(object):
         if self.points is None or self.d not in (2, 3):
             raise ValueError("Boundary extraction and meshing require a 2D or 3D domain.")
 
-    def get_boundary(self, resolution=25, *, padding=None, **kwargs):
+    def get_boundary(self, resolution=25, *, padding=None, spacing=None, **kwargs):
         """Extract the largest 2D curve or all closed 3D surfaces.
 
         In 3D, padding defaults to 10% of each axis span on each side.
+        Pass a physical spacing (scalar or one per axis) to override resolution.
         """
         self._check_mesh_dimension()
-        if self.d == 2 and padding is not None:
-            raise ValueError("padding is only supported for 3D domains.")
-        boundary, self.grid = contour(self, self.points, resolution, buffer=padding)
+        if self.d == 2 and (padding is not None or spacing is not None):
+            raise ValueError("padding and spacing are only supported for 3D domains.")
+        boundary, self.grid = contour(self, self.points, resolution, buffer=padding, spacing=spacing)
         if self.original_boundary is not None:
             boundary = self.original_boundary
             if not boundary.is_all_triangles:

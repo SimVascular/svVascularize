@@ -271,7 +271,31 @@ def marching_squares(function, grid, origin, value=0.0):
     return mesh
 
 
-def contour(function, points, resolution, value=0.0, buffer=None):
+def _grid_axes(points, resolution, padding, spacing):
+    """Center a 3D grid on the data and cover the requested padding."""
+    padding = 0.1 if padding is None else padding
+    if np.ndim(padding) or not np.isfinite(padding) or padding < 0:
+        raise ValueError("padding must be a finite, nonnegative fraction.")
+    lower, upper = points.min(axis=0), points.max(axis=0)
+    span = upper - lower
+    if spacing is None:
+        if not isinstance(resolution, (int, np.integer)) or resolution < 2:
+            raise ValueError("resolution must be an integer of at least 2.")
+        margin = span * padding
+        return np.linspace(lower - margin, upper + margin, resolution).T
+
+    spacing = np.asarray(spacing, dtype=float)
+    if spacing.shape not in ((), (3,)) or not np.all(np.isfinite(spacing) & (spacing > 0)):
+        raise ValueError("spacing must be a positive finite number or three such values.")
+    # Avoid adding a cell when roundoff puts an integer count one ULP too high.
+    counts = np.nextafter(span * (1 + 2 * padding) / spacing, 0)
+    intervals = np.maximum(1, np.ceil(counts))
+    margin = (intervals * spacing - span) / 2
+    return [np.linspace(lo, hi, int(n) + 1)
+            for lo, hi, n in zip(lower - margin, upper + margin, intervals)]
+
+
+def contour(function, points, resolution, value=0.0, buffer=None, *, spacing=None):
     n_dim = points.shape[1]
     if n_dim == 2:
         if buffer is None:
@@ -288,12 +312,7 @@ def contour(function, points, resolution, value=0.0, buffer=None):
         mesh.point_data["values"] = function(mesh.points[:, :2])
         boundary = mesh.contour([value])
     elif n_dim == 3:
-        padding = 0.1 if buffer is None else buffer
-        if np.ndim(padding) or not np.isfinite(padding) or padding < 0:
-            raise ValueError("padding must be a finite, nonnegative fraction.")
-        lower, upper = points.min(axis=0), points.max(axis=0)
-        margin = (upper - lower) * padding
-        axes = np.linspace(lower - margin, upper + margin, resolution).T
+        axes = _grid_axes(points, resolution, buffer, spacing)
         mesh = pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij"))
         mesh.point_data["values"] = function(mesh.points)
         boundary = mesh.contour([value])
