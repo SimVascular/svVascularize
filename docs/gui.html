@@ -7,7 +7,7 @@
   <link href="https://fonts.googleapis.com/css?family=Montserrat:400,700" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="gui-guide">
   <header class="topnav">
     <div class="container">
       <h1>svVascularize</h1>
@@ -22,28 +22,20 @@
     </div>
   </header>
 
-  <section class="hero">
+  <section class="hero" id="overview">
     <div class="container">
       <h2>svVascularize GUI</h2>
-      <p>A CAD-style interface for loading domains, placing start points, generating trees/forests, and exporting results.</p>
-      <a class="cta" href="doc.html">Back to Docs</a>
+      <p>In your terminal, run this command from the environment where you <a href="install.html#quick-start">installed svv</a>.</p>
+      <pre data-copy><code>python -m svv.visualize.gui</code></pre>
     </div>
   </section>
 
   <main class="container content">
-    <h2 id="overview">Overview</h2>
-    <p>
-      The <code>svv.visualize.gui</code> module provides an interactive, dockable interface for configuring and visualizing
-      synthetic vascularization inside a tissue <em>Domain</em>. It is designed for exploratory workflows where you want to
-      iterate quickly on start points, parameters, and layout before automating runs in Python.
-    </p>
-
-    <h3 id="on-this-page">On this page</h3>
-    <ul>
-      <li><a href="#capabilities">What the GUI can do</a></li>
-      <li><a href="#navigation">How to navigate the interface</a></li>
-      <li><a href="#workflow">A typical workflow</a></li>
-    </ul>
+    <nav id="on-this-page" aria-label="On this page">
+      <a href="#workflow">Typical workflow</a>
+      <a href="#capabilities">Features</a>
+      <a href="#navigation">Interface guide</a>
+    </nav>
 
     <h2 id="capabilities">What The GUI Can Do</h2>
     <ul>
@@ -185,9 +177,7 @@
     </ol>
 
     <div class="callout tip">
-      <strong>Quick launch:</strong>
-      <pre data-copy><code>python -m svv.visualize.gui
-python -m svv.visualize.gui --domain path/to/domain.dmn</code></pre>
+      To open a saved domain, add <code>--domain path/to/domain.dmn</code> to the <a href="#overview">launch command</a>.
       <p style="margin:0">If point-picking does not work, ensure the domain was created/solved/built before loading.</p>
     </div>
 
