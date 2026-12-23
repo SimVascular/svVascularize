@@ -208,7 +208,8 @@ def _tetgen_worker_tetrahedralize(surface: pv.PolyData,
                                   tet_args,
                                   tet_kwargs,
                                   worker_script: str,
-                                  python_exe: str):
+                                  python_exe: str,
+                                  detect_cavities: bool = False):
     worker_script = os.path.abspath(worker_script)
     if os.path.dirname(python_exe):
         python_exe = os.path.abspath(python_exe)
@@ -236,6 +237,7 @@ def _tetgen_worker_tetrahedralize(surface: pv.PolyData,
 
         cfg = {
             "args": list(tet_args),
+            "detect_cavities": detect_cavities,
             "kwargs": tet_kwargs,
         }
         with open(config_path, "w") as f:
@@ -358,6 +360,7 @@ def tetrahedralize(surface: pv.PolyData,
                    *tet_args,
                    worker_script: str = dirpath+os.sep+"tetgen_worker.py",
                    python_exe: str = sys.executable,
+                   detect_cavities: bool = False,
                    repair_on_failure: bool = True,
                    repair_max_distance_ratio: float = 0.01,
                    remesh_on_failure: bool = True,
@@ -377,6 +380,9 @@ def tetrahedralize(surface: pv.PolyData,
         A flag to indicate if mesh fixing should be verbose.
     kwargs : dict
         A dictionary of keyword arguments to be passed to TetGen.
+    detect_cavities : bool
+        Treat nested closed surfaces as alternating voids and solids.
+        Each retry identifies cavities on its own surface.
     repair_on_failure : bool
         If True, retry TetGen using a component-preserving MeshFix repair.
     repair_max_distance_ratio : float
@@ -405,6 +411,11 @@ def tetrahedralize(surface: pv.PolyData,
     selected_surface = surface.copy(deep=True)
     failures = []
 
+    def run_tetgen(candidate):
+        return _tetgen_worker_tetrahedralize(
+            candidate, tet_args, tet_kwargs, worker_script, python_exe, detect_cavities
+        )
+
     def result(nodes, elems, selected):
         output = _tetgen_grid_from_arrays(nodes, elems)
         if return_surface:
@@ -412,9 +423,7 @@ def tetrahedralize(surface: pv.PolyData,
         return output
 
     try:
-        nodes, elems = _tetgen_worker_tetrahedralize(
-            surface, tet_args, tet_kwargs, worker_script, python_exe
-        )
+        nodes, elems = run_tetgen(surface)
     except RuntimeError as original_error:
         failures.append(("Original TetGen error", original_error))
 
@@ -424,9 +433,7 @@ def tetrahedralize(surface: pv.PolyData,
                     surface,
                     repair_max_distance_ratio,
                 )
-                nodes, elems = _tetgen_worker_tetrahedralize(
-                    repaired_surface, tet_args, tet_kwargs, worker_script, python_exe
-                )
+                nodes, elems = run_tetgen(repaired_surface)
             except Exception as repair_error:
                 failures.append(("MeshFix retry error", repair_error))
             else:
@@ -449,9 +456,12 @@ def tetrahedralize(surface: pv.PolyData,
                 clusters=remesh_clusters,
                 clean_tolerance=remesh_clean_tolerance,
             )
-            nodes, elems = _tetgen_worker_tetrahedralize(
-                remeshed_surface, tet_args, tet_kwargs, worker_script, python_exe
-            )
+            if detect_cavities and (
+                not remeshed_surface.is_manifold
+                or _surface_component_count(remeshed_surface) != _surface_component_count(surface)
+            ):
+                raise ValueError("PyACVD did not preserve the closed boundary components")
+            nodes, elems = run_tetgen(remeshed_surface)
             selected_surface = remeshed_surface
         except Exception as remesh_error:
             failures.append(("PyACVD retry error", remesh_error))

@@ -1,10 +1,10 @@
 import numpy as np
 import pyvista as pv
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
 from svv.domain.patch import Patch, _prepare_queries
 from svv.domain.routines.allocate import allocate
 from svv.domain.routines.orient import orient_patches
-from svv.domain.routines.discretize import contour
+from svv.domain.routines.discretize import closed_surfaces, contour
 from svv.domain.io.read import read
 from svv.domain.routines.tetrahedralize import tetrahedralize, triangulate
 from svv.domain.routines.c_sample import pick_from_tetrahedron, pick_from_triangle, pick_from_line
@@ -745,7 +745,7 @@ class Domain(object):
             raise ValueError("Boundary extraction and meshing require a 2D or 3D domain.")
 
     def get_boundary(self, resolution, **kwargs):
-        """Extract the boundary curve or surface of a 2D or 3D domain."""
+        """Extract the largest 2D curve or all closed 3D boundary surfaces."""
         self._check_mesh_dimension()
         if isinstance(self.original_boundary, type(None)):
             self.boundary, self.grid = contour(self.__call__, self.points, resolution)
@@ -755,8 +755,10 @@ class Domain(object):
             else:
                 self.boundary = self.original_boundary
             _, self.grid = contour(self.__call__, self.points, resolution)
-        self.boundary = self.boundary.connectivity(extraction_mode='largest')
-        self._set_boundary_mesh(self.boundary)
+        if self.d == 2:
+            self._set_boundary_mesh(self.boundary.connectivity(extraction_mode='largest'))
+        else:
+            self._set_boundary_mesh(closed_surfaces(self.boundary))
         return self.boundary, self.grid
 
     def _set_boundary_mesh(self, boundary):
@@ -809,6 +811,7 @@ class Domain(object):
         else:
             tetgen_options = dict(kwargs)
             tetgen_options["return_surface"] = True
+            tetgen_options["detect_cavities"] = True
             _mesh, nodes, vertices, selected_surface = tetrahedralize(
                 self.boundary,
                 order=1,
@@ -837,11 +840,7 @@ class Domain(object):
                                                                     np.min(self.points, axis=0)))
             self.convexity = self.mesh.area / delaunay.area
         else:
-            delaunay = pv.PolyData()
-            delaunay.points = np.unique(self.points, axis=0)
-            delaunay = delaunay.delaunay_3d(offset=2*np.linalg.norm(np.max(self.points, axis=0) -
-                                                                    np.min(self.points, axis=0)))
-            self.convexity = self.mesh.volume / delaunay.volume
+            self.convexity = self.volume / ConvexHull(self.points).volume
             self._set_boundary_mesh(selected_surface)
         return _mesh
 
