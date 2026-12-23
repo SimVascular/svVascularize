@@ -15,6 +15,7 @@
 
     // Toggle shadow + darker BG on nav
     nav.classList.toggle('scrolled', window.scrollY > 10);
+    if (!sections.length) return;
 
     // Determine current section
     let current = sections[0];

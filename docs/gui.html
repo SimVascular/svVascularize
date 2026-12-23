@@ -7,7 +7,7 @@
   <link href="https://fonts.googleapis.com/css?family=Montserrat:400,700" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="gui-guide">
   <header class="topnav">
     <div class="container">
       <h1>svVascularize</h1>
@@ -22,28 +22,86 @@
     </div>
   </header>
 
-  <section class="hero">
+  <section class="hero" id="overview">
     <div class="container">
       <h2>svVascularize GUI</h2>
-      <p>A CAD-style interface for loading domains, placing start points, generating trees/forests, and exporting results.</p>
-      <a class="cta" href="doc.html">Back to Docs</a>
+      <p>In your terminal, run this command from the environment where you <a href="install.html#quick-start">installed svv</a>.</p>
+      <pre data-copy><code>python -m svv.visualize.gui</code></pre>
     </div>
   </section>
 
   <main class="container content">
-    <h2 id="overview">Overview</h2>
-    <p>
-      The <code>svv.visualize.gui</code> module provides an interactive, dockable interface for configuring and visualizing
-      synthetic vascularization inside a tissue <em>Domain</em>. It is designed for exploratory workflows where you want to
-      iterate quickly on start points, parameters, and layout before automating runs in Python.
-    </p>
+    <nav id="on-this-page" aria-label="On this page">
+      <a href="#workflow">First tree</a>
+      <a href="#capabilities">Features</a>
+      <a href="#navigation">Interface guide</a>
+    </nav>
 
-    <h3 id="on-this-page">On this page</h3>
-    <ul>
-      <li><a href="#capabilities">What the GUI can do</a></li>
-      <li><a href="#navigation">How to navigate the interface</a></li>
-      <li><a href="#workflow">A typical workflow</a></li>
-    </ul>
+    <section id="workflow">
+      <h2>Grow your first tree</h2>
+      <p>Use a sphere as the domain, the volume in which the vessels grow. Select any screenshot to view it at full size.</p>
+      <ol class="gui-steps">
+        <li>
+          <figure>
+            <figcaption>
+              <h3>Open the geometry</h3>
+              <p>Download <a href="graphics/gui/sphere.stl" download>sphere.stl</a>.
+                Choose <strong>File → Open</strong> and select the file.
+                Leave <strong>Build resolution</strong> at 25 and click <strong>OK</strong>.</p>
+              <p>The sphere appears in the viewport. The Model Tree on the left shows <strong>Domain (loaded)</strong>.</p>
+            </figcaption>
+            <a href="graphics/gui/open.webp">
+              <img src="graphics/gui/open.webp" width="1256" height="834" loading="lazy"
+                   alt="The sphere in the viewport with Domain (loaded) in the Model Tree" />
+            </a>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <figcaption>
+              <h3>Pick a start point</h3>
+              <p>In <strong>Properties → Start Points</strong>, select <strong>Pick Point (Click on Domain)</strong>.
+                Right-click near the top of the sphere. If no marker appears, try a single left-click.</p>
+              <p>A red marker shows where the tree will start. Look for a checked <strong>P0</strong> under <strong>Points</strong>.</p>
+            </figcaption>
+            <a href="graphics/gui/pick.webp">
+              <img src="graphics/gui/pick.webp" width="1256" height="834" loading="lazy"
+                   alt="A red point near the top of the sphere and P0 checked in Start Points" />
+            </a>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <figcaption>
+              <h3>Generate the tree</h3>
+              <p>Switch to <strong>Generation</strong>. Keep <strong>Tree (single)</strong> and the default settings,
+                then click <strong>Generate Tree/Forest</strong>.</p>
+              <p>Vessels branch from the marker through the sphere. The Model Tree lists <strong>Tree 0</strong>
+                under <strong>Trees</strong>. The branching pattern varies between runs.</p>
+            </figcaption>
+            <a href="graphics/gui/generate.webp">
+              <img src="graphics/gui/generate.webp" width="1256" height="834" loading="lazy"
+                   alt="Vessels branching through the sphere with Tree 0 listed under Trees" />
+            </a>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <figcaption>
+              <h3>Export the centerlines</h3>
+              <p>Uncheck <strong>Domain (loaded)</strong> to see the tree alone.
+                Choose <strong>Fabricate → Export Centerlines</strong>, click <strong>OK</strong> to accept the
+                default sampling, and save the file as <code>tree.vtp</code>.</p>
+              <p>The tree stays visible. The status bar shows <em>Centerlines exported to</em> followed by the file path.</p>
+            </figcaption>
+            <a href="graphics/gui/export.webp">
+              <img src="graphics/gui/export.webp" width="1256" height="834" loading="lazy"
+                   alt="The tree with the sphere hidden and the export path tree.vtp in the status bar" />
+            </a>
+          </figure>
+        </li>
+      </ol>
+    </section>
 
     <h2 id="capabilities">What The GUI Can Do</h2>
     <ul>
@@ -65,11 +123,6 @@
       <li><strong>Information (bottom):</strong> progress + logs (hidden by default; can be shown from <em>View → Panels</em>).</li>
       <li><strong>Status bar (bottom edge):</strong> session status, object/vessel counts, and a small system monitor.</li>
     </ul>
-
-    <figure class="figure-center">
-      <img src="graphics/gui/gui_layout.svg" alt="Schematic of the svVascularize GUI layout" loading="lazy" />
-      <figcaption>GUI layout schematic (toolbars, model tree, 3D viewport, properties, info/output).</figcaption>
-    </figure>
 
     <h3 id="viewport-controls">3D Viewport Controls</h3>
     <p>The viewport uses standard PyVista/VTK camera navigation:</p>
@@ -157,11 +210,6 @@
       <li><strong>Information / Output:</strong> check progress and warnings during longer tasks like loading, generation, connecting forests, and exports.</li>
     </ul>
 
-    <figure class="figure-center">
-      <img src="graphics/gui/start_points_tab.svg" alt="Schematic of the Start Points tab" loading="lazy" />
-      <figcaption>Start Points tab schematic (network/tree selection, point list, picking/manual entry, direction controls).</figcaption>
-    </figure>
-
     <h3 id="menus">Menus You’ll Use Most</h3>
     <ul>
       <li><strong>File:</strong> Open domain, Save start-point configuration (JSON), Save Domain (<code>.dmn</code>), Save Tree/Forest (<code>.tree</code>/<code>.forest</code>).</li>
@@ -170,24 +218,15 @@
       <li><strong>Simulate:</strong> build a constrained tissue mesh, export 0D/3D simulation setup files, or open the Solution Inspector.</li>
     </ul>
 
-    <h2 id="workflow">Typical Workflow</h2>
+    <p>For a forest, use <strong>Connect Forest</strong> before exporting connected splines
+      with <strong>Fabricate → Export Splines</strong>.</p>
     <p><strong>Build Constrained Tissue Mesh</strong> uses the standalone TetGen executable
       bundled with release wheels to retain sampled centerline points as mesh nodes.
       For an older wheel or a source installation reporting a missing executable,
       follow the <a href="install.html#tetgen-cli">TetGen installation guidance</a>.</p>
-    <ol>
-      <li><strong>Load a domain:</strong> <em>File → Open</em> to load a domain/mesh.</li>
-      <li><strong>Add start points:</strong> open the <em>Start Points</em> tab and pick points on the domain (and optional directions).</li>
-      <li><strong>Set parameters:</strong> use the <em>Generation</em> tab to choose Tree vs Forest mode and tune the generator.</li>
-      <li><strong>Generate:</strong> click <em>Generate Tree/Forest</em> and inspect the result in 3D; use the Model Tree to isolate parts of the scene.</li>
-      <li><strong>(Forest) Connect:</strong> if needed, connect trees into a network (then export connected splines).</li>
-      <li><strong>Export:</strong> use <em>Fabricate</em> and <em>Simulate</em> menus to write geometry and simulation inputs.</li>
-    </ol>
 
     <div class="callout tip">
-      <strong>Quick launch:</strong>
-      <pre data-copy><code>python -m svv.visualize.gui
-python -m svv.visualize.gui --domain path/to/domain.dmn</code></pre>
+      To open a saved domain, add <code>--domain path/to/domain.dmn</code> to the <a href="#overview">launch command</a>.
       <p style="margin:0">If point-picking does not work, ensure the domain was created/solved/built before loading.</p>
     </div>
 
