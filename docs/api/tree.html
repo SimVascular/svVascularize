@@ -125,7 +125,7 @@ centerlines, polys = tree.export_centerlines()</code></pre>
                     <h2>Constructor</h2>
 
                     <div class="api-signature">
-                        <code>Tree(*, parameters=None, unit_system=None, preallocation_step=4000000)</code>
+                        <code data-svv="Tree">Tree(*, parameters=None, unit_system=None, preallocation_step=100000)</code>
                     </div>
 
                     <p>Initialize an empty tree structure. The tree must be configured with a domain and root before growth.</p>
@@ -145,19 +145,19 @@ centerlines, polys = tree.export_centerlines()</code></pre>
                                 <tr>
                                     <td><code>parameters</code></td>
                                     <td>TreeParameters</td>
-                                    <td>None</td>
+                                    <td data-svv="Tree.parameters">None</td>
                                     <td>Pre-configured parameters object. If None, creates default parameters.</td>
                                 </tr>
                                 <tr>
                                     <td><code>unit_system</code></td>
                                     <td>UnitSystem</td>
-                                    <td>None</td>
-                                    <td>Unit system for physical quantities (CGS by default). Ignored if <code>parameters</code> is provided.</td>
+                                    <td data-svv="Tree.unit_system">None</td>
+                                    <td>Overrides the unit system in <code>parameters</code>. With both arguments omitted, the tree uses CGS units.</td>
                                 </tr>
                                 <tr>
                                     <td><code>preallocation_step</code></td>
                                     <td>int</td>
-                                    <td>4,000,000</td>
+                                    <td data-svv="Tree.preallocation_step">100,000</td>
                                     <td>Number of vessel segments to preallocate. Larger values reduce reallocations during growth but use more memory.</td>
                                 </tr>
                             </tbody>
@@ -311,7 +311,7 @@ tree_small = Tree(preallocation_step=10000)</code></pre>
                     centimetre-gram-second (CGS) convention is used.</p>
 
                     <div class="api-signature">
-                        <code>TreeParameters(*, unit_system=None)</code>
+                        <code data-svv="TreeParameters">TreeParameters(*, unit_system=None)</code>
                     </div>
 
                     <h3>Attributes</h3>

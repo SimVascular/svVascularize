@@ -129,7 +129,7 @@ sim.construct_1d_fluid_simulation(
                     <h2>Constructor</h2>
 
                     <div class="api-signature">
-                        <code>Simulation(synthetic_object, name=None, directory=None)</code>
+                        <code data-svv="Simulation">Simulation(synthetic_object, name=None, directory=None)</code>
                     </div>
 
                     <div class="api-parameters">
@@ -147,20 +147,20 @@ sim.construct_1d_fluid_simulation(
                                 <tr>
                                     <td><code>synthetic_object</code></td>
                                     <td>Tree or Forest</td>
-                                    <td>required</td>
+                                    <td data-svv="Simulation.synthetic_object">required</td>
                                     <td>Vascular network to simulate</td>
                                 </tr>
                                 <tr>
                                     <td><code>name</code></td>
                                     <td>str</td>
-                                    <td>auto-generated</td>
-                                    <td>Simulation name (uses UUID if not provided)</td>
+                                    <td data-svv="Simulation.name">None</td>
+                                    <td>If omitted, the name includes a generated UUID.</td>
                                 </tr>
                                 <tr>
                                     <td><code>directory</code></td>
                                     <td>str</td>
-                                    <td>current directory</td>
-                                    <td>Output directory for simulation files</td>
+                                    <td data-svv="Simulation.directory">None</td>
+                                    <td>Parent directory for the simulation folder. Defaults to the current directory.</td>
                                 </tr>
                             </tbody>
                         </table>

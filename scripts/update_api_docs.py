@@ -1,7 +1,9 @@
 """Refresh the static API reference from the checkout before publishing it."""
 
+import ast
 import re
 import sys
+from functools import cache
 from html import escape
 from pathlib import Path
 
@@ -14,10 +16,45 @@ import svv
 FIELD = re.compile(r'(data-svv="([\w.]+)"[^>]*>)[^<]*')
 
 
+@cache
+def constructor(name):
+    """Read the public constructor without importing its numerical dependencies."""
+    module, class_name = svv._LAZY_EXPORTS[name]
+    path = ROOT.joinpath(*module.split(".")).with_suffix(".py")
+    source = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    cls = next(n for n in source.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+    init = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
+
+    # Show the call signature. The parameter table already lists the types.
+    args = init.args
+    (args.posonlyargs or args.args).pop(0)
+    for arg in ast.walk(args):
+        if isinstance(arg, ast.arg):
+            arg.annotation = None
+
+    # Positional defaults only cover trailing arguments. Keyword-only defaults
+    # already use None for required arguments and ast.Constant(None) for =None.
+    positional = args.posonlyargs + args.args
+    required = len(positional) - len(args.defaults)
+    values = [None] * required + args.defaults + args.kw_defaults
+    defaults = {arg.arg: value for arg, value in zip(positional + args.kwonlyargs, values)}
+    return f"{name}({ast.unparse(args)})", defaults
+
+
 def api_value(key):
     if key == "__version__":
         return f"v{svv.__version__}"
-    raise ValueError(f"Unknown API field: {key}")
+
+    name, _, parameter = key.partition(".")
+    signature, defaults = constructor(name)
+    if not parameter:
+        return signature
+    default = defaults[parameter]
+    if default is None:
+        return "required"
+    if isinstance(default, ast.Constant) and type(default.value) is int:
+        return f"{default.value:,}"
+    return ast.unparse(default)
 
 
 def main():
