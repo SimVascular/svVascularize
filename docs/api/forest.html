@@ -154,44 +154,50 @@ forest.show(plot_domain=True)</code></pre>
                                 <tr>
                                     <td><code>domain</code></td>
                                     <td>Domain</td>
-                                    <td>None</td>
+                                    <td data-svv="Forest.domain">None</td>
                                     <td>Spatial domain for tree generation</td>
                                 </tr>
                                 <tr>
                                     <td><code>n_networks</code></td>
                                     <td>int</td>
-                                    <td>1</td>
+                                    <td data-svv="Forest.n_networks">1</td>
                                     <td>Number of vascular networks</td>
                                 </tr>
                                 <tr>
                                     <td><code>n_trees_per_network</code></td>
                                     <td>list[int]</td>
-                                    <td>[2]</td>
+                                    <td data-svv="Forest.n_trees_per_network">[2]</td>
                                     <td>Number of trees in each network</td>
                                 </tr>
                                 <tr>
                                     <td><code>start_points</code></td>
                                     <td>list[np.ndarray]</td>
-                                    <td>None</td>
+                                    <td data-svv="Forest.start_points">None</td>
                                     <td>Starting points for each tree</td>
                                 </tr>
                                 <tr>
                                     <td><code>directions</code></td>
                                     <td>list[np.ndarray]</td>
-                                    <td>None</td>
+                                    <td data-svv="Forest.directions">None</td>
                                     <td>Initial directions for each tree</td>
                                 </tr>
                                 <tr>
                                     <td><code>physical_clearance</code></td>
                                     <td>float</td>
-                                    <td>0.0</td>
+                                    <td data-svv="Forest.physical_clearance">0.0</td>
                                     <td>Minimum spacing between vessels (mm)</td>
                                 </tr>
                                 <tr>
                                     <td><code>compete</code></td>
                                     <td>bool</td>
-                                    <td>False</td>
+                                    <td data-svv="Forest.compete">False</td>
                                     <td>Enable competition for space between networks</td>
+                                </tr>
+                                <tr>
+                                    <td><code>preallocation_step</code></td>
+                                    <td>int</td>
+                                    <td data-svv="Forest.preallocation_step">None</td>
+                                    <td>Allocation size for each tree. <code>None</code> uses the <a href="tree.html#constructor">Tree default</a>.</td>
                                 </tr>
                             </tbody>
                         </table>

@@ -38,6 +38,17 @@ def constructor(name):
     required = len(positional) - len(args.defaults)
     values = [None] * required + args.defaults + args.kw_defaults
     defaults = {arg.arg: value for arg, value in zip(positional + args.kwonlyargs, values)}
+
+    # Forest declares its options with kwargs.get(name, default).
+    if args.kwarg:
+        getter = f"{args.kwarg.arg}.get"
+        for stmt in init.body:
+            if not isinstance(stmt, ast.Assign) or not isinstance(stmt.value, ast.Call):
+                continue
+            call = stmt.value
+            if ast.unparse(call.func) == getter and len(call.args) == 2:
+                defaults[ast.literal_eval(call.args[0])] = call.args[1]
+
     return f"{name}({ast.unparse(args)})", defaults
 
 
