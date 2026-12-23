@@ -344,17 +344,16 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                             <div class="api-method-signature">
                                 <code>get_boundary(resolution, **kwargs)</code>
                             </div>
-                            <p>Extract the boundary surface of the domain.</p>
+                            <p>In 3D, keep every closed surface, including cavity walls and separate solids. In 2D, keep the largest connected curve.</p>
                             <div class="api-method-params">
                                 <h4>Parameters</h4>
                                 <ul>
                                     <li><code>resolution</code> (int): Grid resolution for marching cubes/squares</li>
-                                    <li><code>get_largest</code> (bool, default=True): Reserved (current implementation always returns the largest connected component)</li>
                                 </ul>
                                 <h4>Returns</h4>
                                 <ul>
                                     <li><code>boundary</code> (pv.PolyData): Boundary mesh</li>
-                                    <li><code>grid</code> (pv.ImageData): Volumetric grid used for extraction</li>
+                                    <li><code>grid</code> (pv.DataSet): Grid used for boundary extraction</li>
                                 </ul>
                             </div>
                         </div>
@@ -363,7 +362,7 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                             <div class="api-method-signature">
                                 <code>get_interior(verbose=False, **kwargs)</code>
                             </div>
-                            <p>Generate tetrahedral (3D) or triangular (2D) mesh of the interior.</p>
+                            <p>Generate a tetrahedral (3D) or triangular (2D) mesh of the interior. In 3D, nested surfaces alternate between solid material and cavities. A solid inside a cavity remains part of the mesh.</p>
                             <div class="api-method-params">
                                 <h4>Parameters</h4>
                                 <ul>
@@ -601,7 +600,7 @@ domain = Domain(points)
 domain.create()
 domain.solve()
 domain.build(skip_boundary=True)</code></pre>
-                        <p>This example skips mesh extraction, which keeps only the largest connected boundary. Supply normals when an open surface needs a specific orientation.</p>
+                        <p>To mesh a thin wall, omit <code>skip_boundary=True</code> and choose a <code>resolution</code> fine enough to resolve both surfaces. Supply normals when an open surface needs a specific orientation.</p>
                         <p>Inspect <code>patch.point_indices</code> when sampling is sparse or uneven. Nearby walls can still be hard to distinguish. If a connected region has too few points, allocation keeps the smaller patch and issues a warning.</p>
                     </div>
 
