@@ -1,6 +1,6 @@
 import numpy as np
 import pyvista as pv
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
 from svv.domain.patch import Patch, _prepare_queries
 from svv.domain.routines.allocate import allocate
 from svv.domain.routines.orient import orient_patches
@@ -840,11 +840,7 @@ class Domain(object):
                                                                     np.min(self.points, axis=0)))
             self.convexity = self.mesh.area / delaunay.area
         else:
-            delaunay = pv.PolyData()
-            delaunay.points = np.unique(self.points, axis=0)
-            delaunay = delaunay.delaunay_3d(offset=2*np.linalg.norm(np.max(self.points, axis=0) -
-                                                                    np.min(self.points, axis=0)))
-            self.convexity = self.mesh.volume / delaunay.volume
+            self.convexity = self.volume / ConvexHull(self.points).volume
             self._set_boundary_mesh(selected_surface)
         return _mesh
 
