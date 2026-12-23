@@ -311,14 +311,14 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                             <div class="api-method-signature">
                                 <code>__call__(points, **kwargs)</code>
                             </div>
-                            <p>Evaluate the implicit function at given points.</p>
+                            <p>Evaluate the implicit function in batches. At each nesting level, the nearest patch supplies the value. If several patches tie, the largest value wins.</p>
                             <div class="api-method-params">
                                 <h4>Parameters</h4>
                                 <ul>
                                     <li><code>points</code> accepts a single point, batch or grid of shape <code>(..., d)</code>.</li>
-                                    <li><code>k</code> (int, default=1): Number of nearest patches to consider</li>
+                                    <li><code>k</code> defaults to 1 and is accepted for compatibility. Changing it does not change patch selection.</li>
                                     <li><code>normalize</code> (bool, default=True): Normalize output values</li>
-                                    <li><code>tolerance</code> (float): Tolerance for patch selection</li>
+                                    <li><code>tolerance</code> sets the relative distance allowed for a tie. For example, <code>0.01</code> includes patches within 1% of the nearest distance.</li>
                                 </ul>
                                 <h4>Returns</h4>
                                 <ul>
