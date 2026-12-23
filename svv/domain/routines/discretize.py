@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pyvista as pv
 
@@ -281,6 +283,8 @@ def _grid_axes(points, resolution, padding, spacing):
     if spacing is None:
         if not isinstance(resolution, (int, np.integer)) or resolution < 2:
             raise ValueError("resolution must be an integer of at least 2.")
+        if np.any(span == 0):
+            raise ValueError("A 3D grid requires nonzero extent along each axis.")
         margin = span * padding
         return np.linspace(lower - margin, upper + margin, resolution).T
 
@@ -293,6 +297,39 @@ def _grid_axes(points, resolution, padding, spacing):
     margin = (intervals * spacing - span) / 2
     return [np.linspace(lo, hi, int(n) + 1)
             for lo, hi, n in zip(lower - margin, upper + margin, intervals)]
+
+
+def _contour_grid(function, axes, value):
+    """Extend intersected faces by whole cells, sampling only the new points."""
+    mesh = pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij"))
+    # VTK numbers points with x varying fastest.
+    values = np.asarray(function(mesh.points)).reshape(mesh.dimensions, order="F")
+    max_expansions = 3
+    for attempt in range(max_expansions + 1):
+        padding = []
+        for axis in range(3):
+            slices = np.moveaxis(values, axis, 0)
+            width = max(1, len(slices) // 8)
+            padding.append([width if face.min() <= value <= face.max() else 0
+                            for face in (slices[0], slices[-1])])
+        if not np.any(padding):
+            break
+        if attempt == max_expansions:
+            warnings.warn(f"The contour still reaches the grid edges after {max_expansions} expansions.",
+                          RuntimeWarning, stacklevel=2)
+            break
+
+        # Odd reflection continues a uniformly spaced axis without moving its points.
+        axes = [np.pad(x, pad, mode="reflect", reflect_type="odd")
+                for x, pad in zip(axes, padding)]
+        mesh = pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij"))
+        added = np.pad(np.zeros(values.shape, dtype=bool), padding, constant_values=True)
+        values = np.pad(values, padding, mode="empty").ravel(order="F")
+        mask = added.ravel(order="F")
+        values[mask] = np.asarray(function(mesh.points[mask])).ravel()
+        values = values.reshape(mesh.dimensions, order="F")
+    mesh.point_data["values"] = values.ravel(order="F")
+    return mesh
 
 
 def contour(function, points, resolution, value=0.0, buffer=None, *, spacing=None):
@@ -313,8 +350,7 @@ def contour(function, points, resolution, value=0.0, buffer=None, *, spacing=Non
         boundary = mesh.contour([value])
     elif n_dim == 3:
         axes = _grid_axes(points, resolution, buffer, spacing)
-        mesh = pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij"))
-        mesh.point_data["values"] = function(mesh.points)
+        mesh = _contour_grid(function, axes, value)
         boundary = mesh.contour([value])
     else:
         boundary = None
