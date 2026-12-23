@@ -32,10 +32,44 @@
 
   <main class="container content">
     <nav id="on-this-page" aria-label="On this page">
-      <a href="#workflow">Typical workflow</a>
+      <a href="#workflow">First tree</a>
       <a href="#capabilities">Features</a>
       <a href="#navigation">Interface guide</a>
     </nav>
+
+    <section id="workflow">
+      <h2>Grow your first tree</h2>
+      <p>Use a sphere as the domain, the volume in which the vessels grow.</p>
+      <ol>
+        <li>
+          <h3>Open the geometry</h3>
+          <p>Download <a href="graphics/gui/sphere.stl" download>sphere.stl</a>.
+            Choose <strong>File → Open</strong> and select the file.
+            Leave <strong>Build resolution</strong> at 25 and click <strong>OK</strong>.</p>
+          <p>The sphere appears in the viewport. The Model Tree on the left shows <strong>Domain (loaded)</strong>.</p>
+        </li>
+        <li>
+          <h3>Pick a start point</h3>
+          <p>In <strong>Properties → Start Points</strong>, select <strong>Pick Point (Click on Domain)</strong>.
+            Right-click near the top of the sphere. If no marker appears, try a single left-click.</p>
+          <p>A red marker shows where the tree will start. Look for a checked <strong>P0</strong> under <strong>Points</strong>.</p>
+        </li>
+        <li>
+          <h3>Generate the tree</h3>
+          <p>Switch to <strong>Generation</strong>. Keep <strong>Tree (single)</strong> and the default settings,
+            then click <strong>Generate Tree/Forest</strong>.</p>
+          <p>Vessels branch from the marker through the sphere. The Model Tree lists <strong>Tree 0</strong>
+            under <strong>Trees</strong>. The branching pattern varies between runs.</p>
+        </li>
+        <li>
+          <h3>Export the centerlines</h3>
+          <p>Uncheck <strong>Domain (loaded)</strong> to see the tree alone.
+            Choose <strong>Fabricate → Export Centerlines</strong>, click <strong>OK</strong> to accept the
+            default sampling, and save the file as <code>tree.vtp</code>.</p>
+          <p>The tree stays visible. The status bar shows <em>Centerlines exported to</em> followed by the file path.</p>
+        </li>
+      </ol>
+    </section>
 
     <h2 id="capabilities">What The GUI Can Do</h2>
     <ul>
@@ -162,19 +196,12 @@
       <li><strong>Simulate:</strong> build a constrained tissue mesh, export 0D/3D simulation setup files, or open the Solution Inspector.</li>
     </ul>
 
-    <h2 id="workflow">Typical Workflow</h2>
+    <p>For a forest, use <strong>Connect Forest</strong> before exporting connected splines
+      with <strong>Fabricate → Export Splines</strong>.</p>
     <p><strong>Build Constrained Tissue Mesh</strong> uses the standalone TetGen executable
       bundled with release wheels to retain sampled centerline points as mesh nodes.
       For an older wheel or a source installation reporting a missing executable,
       follow the <a href="install.html#tetgen-cli">TetGen installation guidance</a>.</p>
-    <ol>
-      <li><strong>Load a domain:</strong> <em>File → Open</em> to load a domain/mesh.</li>
-      <li><strong>Add start points:</strong> open the <em>Start Points</em> tab and pick points on the domain (and optional directions).</li>
-      <li><strong>Set parameters:</strong> use the <em>Generation</em> tab to choose Tree vs Forest mode and tune the generator.</li>
-      <li><strong>Generate:</strong> click <em>Generate Tree/Forest</em> and inspect the result in 3D; use the Model Tree to isolate parts of the scene.</li>
-      <li><strong>(Forest) Connect:</strong> if needed, connect trees into a network (then export connected splines).</li>
-      <li><strong>Export:</strong> use <em>Fabricate</em> and <em>Simulate</em> menus to write geometry and simulation inputs.</li>
-    </ol>
 
     <div class="callout tip">
       To open a saved domain, add <code>--domain path/to/domain.dmn</code> to the <a href="#overview">launch command</a>.
