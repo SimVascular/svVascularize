@@ -55,8 +55,10 @@ def main(surface_path: str, out_path: str, config_path: str):
 
     # Run TetGen
     tgen = tetgen.TetGen(surface)
-    if cfg.get("detect_cavities"):
-        for point in _cavity_points(surface):
+    holes = _cavity_points(surface) if cfg.get("detect_cavities") else []
+    supports_holes = hasattr(tgen, "add_hole")
+    if supports_holes:
+        for point in holes:
             tgen.add_hole(point)
     result = tgen.tetrahedralize(*args, **kwargs)
 
@@ -68,6 +70,14 @@ def main(surface_path: str, out_path: str, config_path: str):
         # Some versions return a grid directly
         nodes = tgen.node
         elems = tgen.elem
+
+    if len(holes) and not supports_holes:
+        # Older bindings still constrain tetrahedra to the input facets, so
+        # each cell lies entirely on one side of every cavity wall.
+        centers = nodes[elems[:, :4]].mean(axis=1)
+        kept = elems[_inside(surface, centers)]
+        used, indices = np.unique(kept, return_inverse=True)
+        nodes, elems = nodes[used], indices.reshape(kept.shape)
 
     # Save result
     np.savez(out_path, nodes=nodes, elems=elems)
