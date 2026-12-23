@@ -285,15 +285,20 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
 
                         <div class="api-method">
                             <div class="api-method-signature">
-                                <code>build(resolution=25, skip_boundary=False)</code>
+                                <code>build(resolution=25, skip_boundary=False, progress_callback=None, *, padding=None, spacing=None, **interior_kwargs)</code>
                             </div>
                             <p>Build the implicit function. Above three dimensions, <code>build()</code> skips boundary extraction and meshing automatically.</p>
                             <div class="api-method-params">
                                 <h4>Parameters</h4>
                                 <ul>
-                                    <li><code>resolution</code> (int, default=25): Grid resolution for boundary extraction.</li>
-                                    <li><code>skip_boundary</code> (bool, default=False): If true, only assemble fast-evaluation structures and skip boundary and interior mesh generation.</li>
+                                    <li><code>resolution</code> sets the initial grid resolution. In 3D, the default of 25 points per axis places 20 intervals across the input bounds.</li>
+                                    <li><code>skip_boundary=True</code> skips boundary extraction and interior meshing.</li>
+                                    <li><code>progress_callback</code> receives the progress fraction, status text and indeterminate flag.</li>
+                                    <li><code>padding</code> adds a nonnegative fraction of each 3D axis span on both sides. The default is 0.1 (10% per side).</li>
+                                    <li><code>spacing</code> overrides <code>resolution</code> in 3D. Use a positive distance in input units or a tuple <code>(dx, dy, dz)</code>.</li>
+                                    <li><code>**interior_kwargs</code> are forwarded to <code>get_interior()</code>.</li>
                                 </ul>
+                                <p>Setting <code>padding</code> or <code>spacing</code> explicitly rebuilds the boundary and interior even when a saved domain includes a mesh.</p>
                             </div>
                         </div>
                     </div>
@@ -342,14 +347,17 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
 
                         <div class="api-method">
                             <div class="api-method-signature">
-                                <code>get_boundary(resolution, **kwargs)</code>
+                                <code>get_boundary(resolution=25, *, padding=None, spacing=None, **kwargs)</code>
                             </div>
                             <p>In 3D, keep every closed surface, including cavity walls and separate solids. In 2D, keep the largest connected curve.</p>
                             <div class="api-method-params">
                                 <h4>Parameters</h4>
                                 <ul>
-                                    <li><code>resolution</code> (int): Grid resolution for marching cubes/squares</li>
+                                    <li><code>resolution</code> defaults to 25, as in <code>build()</code>.</li>
+                                    <li><code>padding</code> defaults to 10% per side in 3D. Use <code>0</code> for no initial margin or <code>1.5</code> for the previous bounds.</li>
+                                    <li><code>spacing</code> overrides <code>resolution</code> with a 3D grid step in input units, uniformly or per axis. The grid rounds outward to whole cells.</li>
                                 </ul>
+                                <p>When a 3D contour touches a grid face, the grid grows on that side without changing the spacing. Both methods warn if the contour still touches an edge after three expansions.</p>
                                 <h4>Returns</h4>
                                 <ul>
                                     <li><code>boundary</code> (pv.PolyData): Boundary mesh</li>
@@ -600,7 +608,7 @@ domain = Domain(points)
 domain.create()
 domain.solve()
 domain.build(skip_boundary=True)</code></pre>
-                        <p>To mesh a thin wall, omit <code>skip_boundary=True</code> and choose a <code>resolution</code> fine enough to resolve both surfaces. Supply normals when an open surface needs a specific orientation.</p>
+                        <p>To mesh a thin wall, choose a grid step small enough to resolve both surfaces. For example, replace the last line with <code>domain.build(spacing=0.025)</code> for a wall 0.1 units thick. Supply normals when an open surface needs a specific orientation.</p>
                         <p>Inspect <code>patch.point_indices</code> when sampling is sparse or uneven. Nearby walls can still be hard to distinguish. If a connected region has too few points, allocation keeps the smaller patch and issues a warning.</p>
                     </div>
 
