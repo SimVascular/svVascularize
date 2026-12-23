@@ -27,7 +27,7 @@ class Tree(object):
         *,
         parameters: Optional[TreeParameters] = None,
         unit_system: Optional[UnitSystem] = None,
-        preallocation_step: int = int(1e5),
+        preallocation_step: int = 100_000,
     ):
         """
         The Tree class defines a branching tree structure
