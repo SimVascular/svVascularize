@@ -267,6 +267,22 @@ th { background: var(--clr-grey-100); color: var(--clr-grey-700); }
 .gui-guide #on-this-page { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
 .gui-guide [id] { scroll-margin-top: 5rem; }
 .gui-guide .content a { color: var(--clr-primary-600); text-decoration: underline; }
+.gui-steps { padding-left: 1.6rem; }
+.gui-steps li::marker { color: var(--clr-primary-700); font-weight: 700; font-size: 1.2rem; }
+.gui-steps figure { margin: 0; padding: 1.5rem 0; }
+.gui-steps li + li { border-top: 1px solid var(--clr-grey-300); }
+.gui-steps h3 { color: var(--clr-primary-700); margin: 0; }
+.gui-steps img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+  cursor: zoom-in;
+}
+.gui-steps figure > a:is(:hover, :focus-visible) { outline: 3px solid var(--clr-primary-400); outline-offset: 3px; }
+@media (min-width: 900px) {
+  .gui-steps figure { display: grid; grid-template-columns: 2fr 3fr; gap: 2rem; align-items: center; }
+}
 @media (max-width: 700px) {
   .gui-guide .topnav { position: static; }
   .gui-guide .topnav .container { flex-direction: column; text-align: center; }

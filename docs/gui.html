@@ -39,34 +39,66 @@
 
     <section id="workflow">
       <h2>Grow your first tree</h2>
-      <p>Use a sphere as the domain, the volume in which the vessels grow.</p>
-      <ol>
+      <p>Use a sphere as the domain, the volume in which the vessels grow. Select any screenshot to view it at full size.</p>
+      <ol class="gui-steps">
         <li>
-          <h3>Open the geometry</h3>
-          <p>Download <a href="graphics/gui/sphere.stl" download>sphere.stl</a>.
-            Choose <strong>File → Open</strong> and select the file.
-            Leave <strong>Build resolution</strong> at 25 and click <strong>OK</strong>.</p>
-          <p>The sphere appears in the viewport. The Model Tree on the left shows <strong>Domain (loaded)</strong>.</p>
+          <figure>
+            <figcaption>
+              <h3>Open the geometry</h3>
+              <p>Download <a href="graphics/gui/sphere.stl" download>sphere.stl</a>.
+                Choose <strong>File → Open</strong> and select the file.
+                Leave <strong>Build resolution</strong> at 25 and click <strong>OK</strong>.</p>
+              <p>The sphere appears in the viewport. The Model Tree on the left shows <strong>Domain (loaded)</strong>.</p>
+            </figcaption>
+            <a href="graphics/gui/open.webp">
+              <img src="graphics/gui/open.webp" width="1256" height="834" loading="lazy"
+                   alt="The sphere in the viewport with Domain (loaded) in the Model Tree" />
+            </a>
+          </figure>
         </li>
         <li>
-          <h3>Pick a start point</h3>
-          <p>In <strong>Properties → Start Points</strong>, select <strong>Pick Point (Click on Domain)</strong>.
-            Right-click near the top of the sphere. If no marker appears, try a single left-click.</p>
-          <p>A red marker shows where the tree will start. Look for a checked <strong>P0</strong> under <strong>Points</strong>.</p>
+          <figure>
+            <figcaption>
+              <h3>Pick a start point</h3>
+              <p>In <strong>Properties → Start Points</strong>, select <strong>Pick Point (Click on Domain)</strong>.
+                Right-click near the top of the sphere. If no marker appears, try a single left-click.</p>
+              <p>A red marker shows where the tree will start. Look for a checked <strong>P0</strong> under <strong>Points</strong>.</p>
+            </figcaption>
+            <a href="graphics/gui/pick.webp">
+              <img src="graphics/gui/pick.webp" width="1256" height="834" loading="lazy"
+                   alt="A red point near the top of the sphere and P0 checked in Start Points" />
+            </a>
+          </figure>
         </li>
         <li>
-          <h3>Generate the tree</h3>
-          <p>Switch to <strong>Generation</strong>. Keep <strong>Tree (single)</strong> and the default settings,
-            then click <strong>Generate Tree/Forest</strong>.</p>
-          <p>Vessels branch from the marker through the sphere. The Model Tree lists <strong>Tree 0</strong>
-            under <strong>Trees</strong>. The branching pattern varies between runs.</p>
+          <figure>
+            <figcaption>
+              <h3>Generate the tree</h3>
+              <p>Switch to <strong>Generation</strong>. Keep <strong>Tree (single)</strong> and the default settings,
+                then click <strong>Generate Tree/Forest</strong>.</p>
+              <p>Vessels branch from the marker through the sphere. The Model Tree lists <strong>Tree 0</strong>
+                under <strong>Trees</strong>. The branching pattern varies between runs.</p>
+            </figcaption>
+            <a href="graphics/gui/generate.webp">
+              <img src="graphics/gui/generate.webp" width="1256" height="834" loading="lazy"
+                   alt="Vessels branching through the sphere with Tree 0 listed under Trees" />
+            </a>
+          </figure>
         </li>
         <li>
-          <h3>Export the centerlines</h3>
-          <p>Uncheck <strong>Domain (loaded)</strong> to see the tree alone.
-            Choose <strong>Fabricate → Export Centerlines</strong>, click <strong>OK</strong> to accept the
-            default sampling, and save the file as <code>tree.vtp</code>.</p>
-          <p>The tree stays visible. The status bar shows <em>Centerlines exported to</em> followed by the file path.</p>
+          <figure>
+            <figcaption>
+              <h3>Export the centerlines</h3>
+              <p>Uncheck <strong>Domain (loaded)</strong> to see the tree alone.
+                Choose <strong>Fabricate → Export Centerlines</strong>, click <strong>OK</strong> to accept the
+                default sampling, and save the file as <code>tree.vtp</code>.</p>
+              <p>The tree stays visible. The status bar shows <em>Centerlines exported to</em> followed by the file path.</p>
+            </figcaption>
+            <a href="graphics/gui/export.webp">
+              <img src="graphics/gui/export.webp" width="1256" height="834" loading="lazy"
+                   alt="The tree with the sphere hidden and the export path tree.vtp in the status bar" />
+            </a>
+          </figure>
         </li>
       </ol>
     </section>
@@ -91,11 +123,6 @@
       <li><strong>Information (bottom):</strong> progress + logs (hidden by default; can be shown from <em>View → Panels</em>).</li>
       <li><strong>Status bar (bottom edge):</strong> session status, object/vessel counts, and a small system monitor.</li>
     </ul>
-
-    <figure class="figure-center">
-      <img src="graphics/gui/gui_layout.svg" alt="Schematic of the svVascularize GUI layout" loading="lazy" />
-      <figcaption>GUI layout schematic (toolbars, model tree, 3D viewport, properties, info/output).</figcaption>
-    </figure>
 
     <h3 id="viewport-controls">3D Viewport Controls</h3>
     <p>The viewport uses standard PyVista/VTK camera navigation:</p>
@@ -182,11 +209,6 @@
       <li><strong>Model Tree:</strong> toggle visibility of the domain, start points, and generated objects; in forest mode, you can hide/show per-network and per-tree actors.</li>
       <li><strong>Information / Output:</strong> check progress and warnings during longer tasks like loading, generation, connecting forests, and exports.</li>
     </ul>
-
-    <figure class="figure-center">
-      <img src="graphics/gui/start_points_tab.svg" alt="Schematic of the Start Points tab" loading="lazy" />
-      <figcaption>Start Points tab schematic (network/tree selection, point list, picking/manual entry, direction controls).</figcaption>
-    </figure>
 
     <h3 id="menus">Menus You’ll Use Most</h3>
     <ul>
