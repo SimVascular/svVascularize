@@ -236,6 +236,7 @@ def _tetgen_worker_tetrahedralize(surface: pv.PolyData,
 
         cfg = {
             "args": list(tet_args),
+            "detect_cavities": tet_kwargs.pop("detect_cavities", False),
             "kwargs": tet_kwargs,
         }
         with open(config_path, "w") as f:
@@ -377,6 +378,9 @@ def tetrahedralize(surface: pv.PolyData,
         A flag to indicate if mesh fixing should be verbose.
     kwargs : dict
         A dictionary of keyword arguments to be passed to TetGen.
+    detect_cavities : bool
+        Treat nested closed surfaces as alternating voids and solids.
+        Each retry identifies cavities on its own surface.
     repair_on_failure : bool
         If True, retry TetGen using a component-preserving MeshFix repair.
     repair_max_distance_ratio : float

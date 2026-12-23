@@ -811,6 +811,7 @@ class Domain(object):
         else:
             tetgen_options = dict(kwargs)
             tetgen_options["return_surface"] = True
+            tetgen_options["detect_cavities"] = True
             _mesh, nodes, vertices, selected_surface = tetrahedralize(
                 self.boundary,
                 order=1,
