@@ -24,6 +24,7 @@ on:
       - setup.py
       - pyproject.toml
       - MANIFEST.in
+      - native_sources.json
       - requirements.txt
       - svv/__init__.py
 
