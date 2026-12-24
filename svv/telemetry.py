@@ -135,41 +135,27 @@ def init_telemetry(dsn: Optional[str], release: str, environment: str = "gui") -
 
 def _install_global_excepthook() -> None:
     """Install a global sys.excepthook that reports to Sentry when enabled."""
-    try:
-        import sentry_sdk  # type: ignore[import]
-    except Exception:
-        return
-
     original_hook = sys.excepthook
 
     def _hook(exc_type, exc_value, exc_traceback):
-        # Avoid swallowing KeyboardInterrupt
-        if exc_type is KeyboardInterrupt:
-            if original_hook:
-                original_hook(exc_type, exc_value, exc_traceback)
-            return
-        try:
-            if _ENABLED:
-                sentry_sdk.capture_exception(exc_value)
-        except Exception:
-            pass
+        if exc_type is not KeyboardInterrupt:
+            capture_exception(exc_value, action="unhandled_exception")
         if original_hook:
             original_hook(exc_type, exc_value, exc_traceback)
 
     sys.excepthook = _hook
 
 
-def capture_exception(exc: BaseException) -> None:
-    """
-    Manually capture an exception and send to telemetry backend, if enabled.
-    """
-    if not _ENABLED:
+def capture_exception(exc: BaseException, *, action: str = "unknown") -> None:
+    """Report a handled or unhandled exception with its GUI action."""
+    if not telemetry_enabled():
         return
     try:
         import sentry_sdk  # type: ignore[import]
 
-        sentry_sdk.capture_exception(exc)
-        # Flush to ensure the event is sent immediately
+        with sentry_sdk.push_scope() as scope:
+            scope.set_tag("action", action)
+            sentry_sdk.capture_exception(exc)
         sentry_sdk.flush(timeout=2.0)
     except Exception:
         pass
@@ -188,7 +174,7 @@ def capture_message(message: str, level: str = "info", **tags) -> None:
     **tags :
         Optional key/value tags to attach to the event.
     """
-    if not _ENABLED:
+    if not telemetry_enabled():
         return
     try:
         import sentry_sdk  # type: ignore[import]
@@ -204,11 +190,5 @@ def capture_message(message: str, level: str = "info", **tags) -> None:
 
 
 def telemetry_enabled() -> bool:
-    """
-    Return True if telemetry/Sentry has been initialized for this process.
-
-    This is primarily intended for GUI debug helpers so they can inform the
-    user when a telemetry test event could not be sent because telemetry is
-    disabled or the Sentry SDK is unavailable.
-    """
-    return _ENABLED
+    """Check the environment override on every report, including worker errors."""
+    return _ENABLED and os.environ.get("SVV_TELEMETRY_DISABLED", "").strip() != "1"

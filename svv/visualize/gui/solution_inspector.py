@@ -37,7 +37,7 @@ from PySide6.QtGui import QAction, QIcon, QColor
 
 from svv.visualize.gui.vtk_widget import VTKWidget
 from svv.visualize.gui.theme import CADTheme, CADIcons
-from svv.telemetry import capture_exception, capture_message
+from svv import telemetry
 
 
 class CollapsibleGroupBox(QGroupBox):
@@ -3914,50 +3914,6 @@ class SolutionInspectorWidget(QWidget):
         self._try_import_pyvista()
         self._build_ui()
 
-    def _record_telemetry(self, exc=None, message: Optional[str] = None, level: str = "error",
-                          traceback_str: Optional[str] = None, **tags) -> None:
-        """
-        Send errors or warnings to telemetry without impacting the UI.
-
-        This mirrors the lightweight helpers used elsewhere in the GUI so
-        that any error which results in a popup can also be surfaced to
-        Sentry when telemetry is enabled.
-
-        Parameters
-        ----------
-        exc : Exception, optional
-            Exception to capture. If provided, captures as an exception event.
-        message : str, optional
-            Message to capture. Used when exc is None.
-        level : str
-            Sentry level ("error", "warning", "info").
-        traceback_str : str, optional
-            Full traceback string to include as extra context.
-        **tags
-            Additional tags to attach to the event.
-        """
-        try:
-            if exc is not None:
-                try:
-                    import sentry_sdk  # type: ignore[import]
-
-                    with sentry_sdk.push_scope() as scope:
-                        for key, value in tags.items():
-                            scope.set_tag(key, value)
-                        if traceback_str:
-                            scope.set_extra("full_traceback", traceback_str)
-                        sentry_sdk.capture_exception(exc)
-                        # Flush to ensure the event is sent before the popup blocks
-                        sentry_sdk.flush(timeout=2.0)
-                except Exception:
-                    capture_exception(exc)
-                return
-            if message:
-                capture_message(message, level=level, **tags)
-        except Exception:
-            # Telemetry must never break the inspector UI
-            pass
-
     # ------------------------------------------------------------------
     # Initialization helpers
     # ------------------------------------------------------------------
@@ -6115,8 +6071,7 @@ class SolutionInspectorWidget(QWidget):
             self._streamline_enabled = True
 
         except Exception as e:
-            import traceback
-            self._record_telemetry(e, action="streamline_generation", traceback_str=traceback.format_exc())
+            telemetry.capture_exception(e, action="streamline_generation")
             self.streamline_status_label.setText(f"Error: {str(e)[:50]}")
             QMessageBox.critical(
                 self, "Streamline Error",
@@ -6277,7 +6232,7 @@ class SolutionInspectorWidget(QWidget):
     def _export_mesh(self) -> None:
         """Export current mesh to VTP/VTU file."""
         if self._current_mesh is None:
-            self._record_telemetry(
+            telemetry.capture_message(
                 message="Mesh export requested but no mesh loaded",
                 level="warning",
                 action="solution_export_mesh_no_data",
@@ -6297,13 +6252,13 @@ class SolutionInspectorWidget(QWidget):
         try:
             self._current_mesh.save(path)
         except Exception as e:
-            self._record_telemetry(e, action="solution_export_mesh")
+            telemetry.capture_exception(e, action="solution_export_mesh")
             QMessageBox.critical(self, "Export Failed", f"Failed to export mesh:\n{e}")
 
     def _export_csv(self) -> None:
         """Export current scalar data to CSV."""
         if self._current_mesh is None or self._current_scalar_name is None:
-            self._record_telemetry(
+            telemetry.capture_message(
                 message="CSV export requested but no scalar data loaded",
                 level="warning",
                 action="solution_export_csv_no_data",
@@ -6346,13 +6301,13 @@ class SolutionInspectorWidget(QWidget):
                         f.write(f"{pt[0]},{pt[1]},{pt[2]},{','.join(map(str, val))}\n")
 
         except Exception as e:
-            self._record_telemetry(e, action="solution_export_csv")
+            telemetry.capture_exception(e, action="solution_export_csv")
             QMessageBox.critical(self, "Export Failed", f"Failed to export CSV:\n{e}")
 
     def _export_animation(self) -> None:
         """Export animation as GIF or MP4."""
         if not self._time_values or len(self._time_values) < 2:
-            self._record_telemetry(
+            telemetry.capture_message(
                 message="Animation export requested but insufficient time steps",
                 level="warning",
                 action="solution_export_animation_no_data",
@@ -6447,9 +6402,7 @@ class SolutionInspectorWidget(QWidget):
 
         except Exception as e:
             import traceback
-            # Record the failure (including full traceback) so export issues
-            # are visible to developers in telemetry as well as in the UI.
-            self._record_telemetry(e, action="solution_export_animation")
+            telemetry.capture_exception(e, action="solution_export_animation")
             QMessageBox.critical(
                 self,
                 "Export Failed",
@@ -6704,7 +6657,7 @@ class SolutionInspectorWidget(QWidget):
                 imageio.mimsave(path, frames, format='GIF', duration=duration, loop=0)
                 QMessageBox.information(self, "Export Complete", f"Animation saved to:\n{path}")
             except ImportError:
-                self._record_telemetry(
+                telemetry.capture_message(
                     message="GIF export failed: imageio not installed",
                     level="warning",
                     action="solution_export_gif_missing_imageio",
@@ -6715,7 +6668,7 @@ class SolutionInspectorWidget(QWidget):
                     "Install with: pip install imageio"
                 )
             except Exception as e:
-                self._record_telemetry(e, action="solution_export_gif")
+                telemetry.capture_exception(e, action="solution_export_gif")
                 QMessageBox.critical(self, "GIF Export Failed", f"Error: {e}")
 
     def _get_colormap_colors(self, cmap_name: str, n_colors: int = 64) -> list:
@@ -6797,7 +6750,7 @@ class SolutionInspectorWidget(QWidget):
                 QMessageBox.information(self, "Export Complete", f"Video saved to:\n{path}")
 
             except ImportError:
-                self._record_telemetry(
+                telemetry.capture_message(
                     message="MP4 export failed: imageio/ffmpeg not installed",
                     level="warning",
                     action="solution_export_mp4_missing_ffmpeg",
@@ -6808,13 +6761,13 @@ class SolutionInspectorWidget(QWidget):
                     "Install with: pip install imageio imageio-ffmpeg"
                 )
             except Exception as e:
-                self._record_telemetry(e, action="solution_export_mp4")
+                telemetry.capture_exception(e, action="solution_export_mp4")
                 QMessageBox.critical(self, "Export Failed", f"Failed to save MP4:\n{e}")
 
     def _export_time_series(self) -> None:
         """Export probed time series data to CSV."""
         if not self._time_series_data:
-            self._record_telemetry(
+            telemetry.capture_message(
                 message="Time series export requested but no data collected",
                 level="warning",
                 action="solution_export_time_series_no_data",
@@ -6841,7 +6794,7 @@ class SolutionInspectorWidget(QWidget):
                     for time, value in data:
                         f.write(f"{px},{py},{pz},{time},{value}\n")
         except Exception as e:
-            self._record_telemetry(e, action="solution_export_time_series")
+            telemetry.capture_exception(e, action="solution_export_time_series")
             QMessageBox.critical(self, "Export Failed", f"Failed to export time series:\n{e}")
 
     # ------------------------------------------------------------------
