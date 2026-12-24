@@ -72,9 +72,14 @@ def _cached_executable(exe: Path, directory: Path, digest: str) -> Path:
     if cached.is_file() and _sha256(cached) == digest:
         return cached
 
-    shutil.copy2(exe, cached)
-    if _sha256(cached) != digest:
-        raise OSError(f"Copied executable does not match {exe}")
+    # Stage on the same filesystem so concurrent launches only see complete files.
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        copy = Path(staging) / exe.name
+        shutil.copyfile(exe, copy)
+        if _sha256(copy) != digest:
+            raise OSError(f"Copied executable does not match {exe}")
+        copy.chmod(0o700)
+        copy.replace(cached)
     return cached
 
 
@@ -94,7 +99,6 @@ def run_executable(
     """Try candidates in order, retrying permission errors from a writable location."""
 
     def launch(path: Path) -> Path:
-        _ensure_executable(path)
         subprocess.check_call([str(path), *map(str, args)], stdout=stdout, stderr=stderr, cwd=cwd)
         return path
 
@@ -102,6 +106,7 @@ def run_executable(
     for exe in candidates:
         if not exe.is_file():
             continue
+        _ensure_executable(exe)
         try:
             return launch(exe)
         except PermissionError as error:
