@@ -1068,11 +1068,7 @@ class VascularizeGUI(QMainWindow):
     def save_domain_dialog(self):
         """Save the current domain to a .dmn file."""
         if self.domain is None:
-            telemetry.capture_message(
-                message="Save domain requested but no domain loaded",
-                level="warning",
-                action="save_domain_no_domain",
-            )
+            telemetry.capture_message(action="save_domain_no_domain", level="warning")
             QMessageBox.warning(
                 self,
                 "No Domain",
@@ -1192,11 +1188,7 @@ class VascularizeGUI(QMainWindow):
             obj_type = "tree"
 
         if obj is None:
-            telemetry.capture_message(
-                message="Save vascular object requested but no tree/forest generated",
-                level="warning",
-                action="save_vascular_no_object",
-            )
+            telemetry.capture_message(action="save_vascular_no_object", level="warning")
             QMessageBox.warning(
                 self,
                 "No Vascular Object",
@@ -1330,11 +1322,7 @@ class VascularizeGUI(QMainWindow):
                 "No generated Tree or Forest was found.\n\n"
                 "Generate a network first using the Generate menu or panel."
             )
-            telemetry.capture_message(
-                message="Operation requested without a generated Tree/Forest",
-                level="warning",
-                action="require_synthetic_object",
-            )
+            telemetry.capture_message(action="require_synthetic_object", level="warning")
         return obj
 
     @staticmethod
@@ -1962,11 +1950,7 @@ class VascularizeGUI(QMainWindow):
                         "Invalid Inlets",
                         "Inlet list must be a comma-separated list of integers (tree indices)."
                     )
-                    telemetry.capture_message(
-                        message="Invalid inlet list format for 0D export dialog",
-                        level="warning",
-                        action="export_0d_invalid_inlets",
-                    )
+                    telemetry.capture_message(action="export_0d_invalid_inlets", level="warning")
                     return None
         if is_forest and not inlets:
             QMessageBox.warning(
@@ -2625,11 +2609,7 @@ class VascularizeGUI(QMainWindow):
                             "Invalid Inlet Trees",
                             "Each network inlet tree list must be a comma-separated list of integers."
                         )
-                        telemetry.capture_message(
-                            message="Invalid inlet tree list format for spline export dialog",
-                            level="warning",
-                            action="export_splines_invalid_inlet_roots",
-                        )
+                        telemetry.capture_message(action="export_splines_invalid_inlet_roots", level="warning")
                         return
 
         file_path, _ = QFileDialog.getSaveFileName(
@@ -3086,11 +3066,7 @@ class VascularizeGUI(QMainWindow):
 
     def _start_domain_load(self, file_path: str):
         if self._load_future is not None:
-            telemetry.capture_message(
-                message="Domain load requested while another load is in progress",
-                level="info",
-                action="domain_load_already_running",
-            )
+            telemetry.capture_message(action="domain_load_already_running", level="info")
             QMessageBox.information(self, "Load In Progress", "Please wait for the current domain load to finish.")
             return
 
@@ -3244,11 +3220,7 @@ class VascularizeGUI(QMainWindow):
         # Warn user if domain build failed (mesh not available)
         if getattr(result, '_build_failed', False):
             error_msg = getattr(result, '_build_error', 'Unknown error')
-            telemetry.capture_message(
-                message="Domain build failed",
-                level="warning",
-                action="domain_build_failed_warning",
-            )
+            telemetry.capture_message(action="domain_build_failed_warning", level="warning")
             QMessageBox.warning(
                 self,
                 "Domain Build Warning",

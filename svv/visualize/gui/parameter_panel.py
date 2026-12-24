@@ -1085,11 +1085,7 @@ class ParameterPanel(QWidget):
                 "Please load a domain file before generating trees.\n\n"
                 "Use File > Load Domain to get started."
             )
-            telemetry.capture_message(
-                message="Generation requested without a loaded domain",
-                level="warning",
-                action="generate_without_domain",
-            )
+            telemetry.capture_message(action="generate_without_domain", level="warning")
             return
 
         mode = self.mode_combo.currentIndex()
@@ -1166,11 +1162,7 @@ class ParameterPanel(QWidget):
     def _connect_existing_forest(self):
         """Connect the currently generated forest if it is not already connected."""
         if not self.parent_gui or not getattr(self.parent_gui, 'forest', None):
-            telemetry.capture_message(
-                message="Forest connect requested but no forest generated",
-                level="warning",
-                action="forest_connect_no_forest",
-            )
+            telemetry.capture_message(action="forest_connect_no_forest", level="warning")
             QMessageBox.information(
                 self,
                 "No Forest",
@@ -1181,11 +1173,7 @@ class ParameterPanel(QWidget):
 
         forest = self.parent_gui.forest
         if getattr(forest, 'connections', None) is not None:
-            telemetry.capture_message(
-                message="Forest connect requested but already connected",
-                level="info",
-                action="forest_connect_already_connected",
-            )
+            telemetry.capture_message(action="forest_connect_already_connected", level="info")
             QMessageBox.information(
                 self,
                 "Already Connected",
@@ -1300,19 +1288,11 @@ class ParameterPanel(QWidget):
     # ---- Long-running task helpers ----
     def _start_generation_task(self, title, total_steps, task_fn, on_success):
         if self._generation_future is not None:
-            telemetry.capture_message(
-                message="Generation requested while another generation is running",
-                level="info",
-                action="generation_already_running",
-            )
+            telemetry.capture_message(action="generation_already_running", level="info")
             QMessageBox.information(self, "Task Running", "Please wait for the current operation to finish.")
             return
         if self._connect_future is not None:
-            telemetry.capture_message(
-                message="Generation requested while forest connection is running",
-                level="info",
-                action="generation_connect_running",
-            )
+            telemetry.capture_message(action="generation_connect_running", level="info")
             QMessageBox.information(self, "Forest Connection Running", "Please wait for the forest connection to finish.")
             return
 

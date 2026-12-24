@@ -6232,11 +6232,7 @@ class SolutionInspectorWidget(QWidget):
     def _export_mesh(self) -> None:
         """Export current mesh to VTP/VTU file."""
         if self._current_mesh is None:
-            telemetry.capture_message(
-                message="Mesh export requested but no mesh loaded",
-                level="warning",
-                action="solution_export_mesh_no_data",
-            )
+            telemetry.capture_message(action="solution_export_mesh_no_data", level="warning")
             QMessageBox.warning(self, "No Data", "No mesh loaded to export.")
             return
 
@@ -6258,11 +6254,7 @@ class SolutionInspectorWidget(QWidget):
     def _export_csv(self) -> None:
         """Export current scalar data to CSV."""
         if self._current_mesh is None or self._current_scalar_name is None:
-            telemetry.capture_message(
-                message="CSV export requested but no scalar data loaded",
-                level="warning",
-                action="solution_export_csv_no_data",
-            )
+            telemetry.capture_message(action="solution_export_csv_no_data", level="warning")
             QMessageBox.warning(self, "No Data", "No scalar data loaded to export.")
             return
 
@@ -6307,11 +6299,7 @@ class SolutionInspectorWidget(QWidget):
     def _export_animation(self) -> None:
         """Export animation as GIF or MP4."""
         if not self._time_values or len(self._time_values) < 2:
-            telemetry.capture_message(
-                message="Animation export requested but insufficient time steps",
-                level="warning",
-                action="solution_export_animation_no_data",
-            )
+            telemetry.capture_message(action="solution_export_animation_no_data", level="warning")
             QMessageBox.warning(self, "No Animation", "Need multiple time steps for animation.")
             return
 
@@ -6657,11 +6645,7 @@ class SolutionInspectorWidget(QWidget):
                 imageio.mimsave(path, frames, format='GIF', duration=duration, loop=0)
                 QMessageBox.information(self, "Export Complete", f"Animation saved to:\n{path}")
             except ImportError:
-                telemetry.capture_message(
-                    message="GIF export failed: imageio not installed",
-                    level="warning",
-                    action="solution_export_gif_missing_imageio",
-                )
+                telemetry.capture_message(action="solution_export_gif_missing_imageio", level="warning")
                 QMessageBox.warning(
                     self, "Missing Dependency",
                     "imageio is required for GIF export.\n"
@@ -6750,11 +6734,7 @@ class SolutionInspectorWidget(QWidget):
                 QMessageBox.information(self, "Export Complete", f"Video saved to:\n{path}")
 
             except ImportError:
-                telemetry.capture_message(
-                    message="MP4 export failed: imageio/ffmpeg not installed",
-                    level="warning",
-                    action="solution_export_mp4_missing_ffmpeg",
-                )
+                telemetry.capture_message(action="solution_export_mp4_missing_ffmpeg", level="warning")
                 QMessageBox.warning(
                     self, "Missing Dependency",
                     "imageio with ffmpeg is required for MP4 export.\n"
@@ -6767,11 +6747,7 @@ class SolutionInspectorWidget(QWidget):
     def _export_time_series(self) -> None:
         """Export probed time series data to CSV."""
         if not self._time_series_data:
-            telemetry.capture_message(
-                message="Time series export requested but no data collected",
-                level="warning",
-                action="solution_export_time_series_no_data",
-            )
+            telemetry.capture_message(action="solution_export_time_series_no_data", level="warning")
             QMessageBox.warning(
                 self, "No Data",
                 "No time series data collected.\nEnable probe mode and click on points to collect data."

@@ -247,11 +247,8 @@ def launch_gui(domain=None, block=True, style=None):
                 from svv.telemetry import capture_message
 
                 last_action = settings.value("session/last_action", "", type=str)
-                capture_message(
-                    "Previous GUI session did not exit cleanly",
-                    level="error",
-                    last_action=last_action or "unknown",
-                )
+                action = "forest_connect_interrupted" if last_action == "forest_connect" else "unclean_shutdown"
+                capture_message(action=action, level="error")
             except Exception:
                 pass
 
