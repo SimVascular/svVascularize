@@ -335,9 +335,29 @@ def _contour_grid(function, axes, value):
         values = np.pad(values, padding, mode="empty")
         values.T[added.T] = _sample_grid(function, axes, added)
 
-    mesh = pv.ImageData(dimensions=values.shape, origin=[x[0] for x in axes], spacing=spacing)
+    # Flying Edges emits float32 points. Extract in grid coordinates and apply
+    # the transform in double precision to preserve detail far from the origin.
+    mesh = pv.ImageData(dimensions=values.shape)
     mesh.point_data["values"] = values.ravel(order="F")
-    return mesh
+    boundary = _flying_edges(mesh, value)
+    mesh.origin = [x[0] for x in axes]
+    mesh.spacing = spacing
+    boundary.points = np.asarray(boundary.points) * mesh.spacing + mesh.origin
+    return boundary, mesh
+
+
+def _flying_edges(mesh, value):
+    """Extract triangles in index space and weld coincident edge crossings."""
+    surface = mesh.contour([value], method="flying_edges")
+    points = np.asarray(surface.points)
+    # Intersections on different edges can coincide at a grid vertex.
+    on_x, on_y, on_z = (points == np.rint(points)).T
+    if np.any(on_x & on_y & on_z):
+        collapsed = surface.compute_cell_sizes(length=False, volume=False)["Area"] == 0
+        if collapsed.any():
+            surface.remove_cells(collapsed, inplace=True)
+            surface = surface.clean()
+    return surface
 
 
 def contour(function, points, resolution, value=0.0, buffer=None, *, spacing=None):
@@ -358,8 +378,7 @@ def contour(function, points, resolution, value=0.0, buffer=None, *, spacing=Non
         boundary = mesh.contour([value])
     elif n_dim == 3:
         axes = _grid_axes(points, resolution, buffer, spacing)
-        mesh = _contour_grid(function, axes, value)
-        boundary = mesh.contour([value])
+        boundary, mesh = _contour_grid(function, axes, value)
     else:
         boundary = None
         mesh = None
