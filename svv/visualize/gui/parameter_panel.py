@@ -1199,14 +1199,9 @@ class ParameterPanel(QWidget):
         if self._connect_future is not None:
             return  # Connection already in progress
 
-        # Record last action for crash diagnostics so that if the process is
-        # killed during forest connection, the next GUI launch can report that
-        # this was the last in-flight operation.
-        try:
-            settings = QSettings("svVascularize", "GUI")
-            settings.setValue("session/last_action", "forest_connect")
-        except Exception:
-            pass
+        # A hard crash during this operation can only be reported on the next launch.
+        if telemetry.telemetry_enabled():
+            QSettings("svVascularize", "GUI").setValue("session/last_action", "forest_connect")
 
         if self.parent_gui and hasattr(self.parent_gui, "show_progress"):
             self.parent_gui.show_progress("Connecting forest...")
@@ -1246,17 +1241,8 @@ class ParameterPanel(QWidget):
             exc = e
             telemetry.capture_exception(exc, action="forest_connect")
 
+        QSettings("svVascularize", "GUI").remove("session/last_action")
         if exc:
-            # Reset last_action now that connect has completed (even if it
-            # failed gracefully inside Python). This ensures that only true
-            # process-killing crashes during connect are reported on next run.
-            try:
-                settings = QSettings("svVascularize", "GUI")
-                current = settings.value("session/last_action", "", type=str)
-                if current == "forest_connect":
-                    settings.setValue("session/last_action", "")
-            except Exception:
-                pass
             QMessageBox.warning(
                 self,
                 "Forest Connect Warning",

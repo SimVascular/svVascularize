@@ -156,7 +156,7 @@ def launch_gui(domain=None, block=True, style=None):
     from PySide6.QtGui import QIcon
     import warnings
     from svv import __version__ as _svv_version
-    from svv.telemetry import init_telemetry
+    from svv import telemetry
 
     # On Linux, prefer Qt's software OpenGL to avoid GPU/driver issues
     # unless explicitly opting into system GL.
@@ -205,55 +205,43 @@ def launch_gui(domain=None, block=True, style=None):
         icon = QIcon(str(icon_path))
         app.setWindowIcon(icon)
 
-    # Initialize telemetry (optional; user opt-in + DSN-driven)
     settings = QSettings("svVascularize", "GUI")
-    telemetry_enabled = False
-    if os.environ.get("SVV_TELEMETRY_DISABLED", "").strip() != "1":
+    consent = False
+    previous_running = False
+    if not telemetry.disabled_by_environment():
         key = "telemetry/enabled"
         if settings.contains(key):
-            telemetry_enabled = settings.value(key, False, type=bool)
+            # Qt converts most nonempty strings to True, including "no".
+            consent = str(settings.value(key)).lower() in ("true", "1")
+            previous_running = settings.value("session/running", False, type=bool)
         else:
-            # Ask the user once whether they want to send crash reports
             msg = QMessageBox()
             msg.setIcon(QMessageBox.Question)
             msg.setWindowTitle("Crash Reporting")
             msg.setText(
-                "Allow svVascularize to send anonymous crash reports?\n\n"
-                "This helps improve stability. No model geometry or patient data "
-                "is sent, but stack traces and basic environment info are included."
+                "Allow svVascularize to send crash reports and diagnostics to Sentry?\n\n"
+                "Reports include the app version, GUI action and severity. Errors can "
+                "include the exception type, function names and line numbers. Each "
+                "report has a random ID, timestamp and Python platform label.\n\n"
+                "Reports exclude file paths, error messages, source code and local variables."
             )
             msg.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-            choice = msg.exec()
-            telemetry_enabled = choice == QMessageBox.Yes
-            settings.setValue(key, telemetry_enabled)
+            msg.setDefaultButton(QMessageBox.No)
+            consent = msg.exec() == QMessageBox.Yes
+            settings.setValue(key, consent)
 
-    if telemetry_enabled:
-        # Use DSN from environment when provided; otherwise allow the
-        # telemetry module to fall back to its built-in default DSN.
-        # Prefer the svVascularize-specific variable, but also honour the
-        # standard SENTRY_DSN used by many deployments.
-        dsn_env = os.environ.get("SVV_SENTRY_DSN", "").strip()
-        if not dsn_env:
-            dsn_env = os.environ.get("SENTRY_DSN", "").strip()
-        dsn = dsn_env or None
-        init_telemetry(dsn=dsn, release=_svv_version, environment="gui")
-
-        # If the previous session did not exit cleanly, emit a telemetry
-        # message so crashes that kill the process can be detected on the
-        # next launch.
-        previous_running = settings.value("session/running", False, type=bool)
+    if consent:
+        telemetry.init_telemetry(dsn=None, release=_svv_version)
         if previous_running:
-            try:
-                from svv.telemetry import capture_message
+            last_action = settings.value("session/last_action", "", type=str)
+            action = "forest_connect_interrupted" if last_action == "forest_connect" else "unclean_shutdown"
+            telemetry.capture_message(action=action, level="error")
+    else:
+        telemetry.disable_telemetry()
 
-                last_action = settings.value("session/last_action", "", type=str)
-                action = "forest_connect_interrupted" if last_action == "forest_connect" else "unclean_shutdown"
-                capture_message(action=action, level="error")
-            except Exception:
-                pass
-
-    # Mark this session as running; a clean shutdown will clear this flag.
-    settings.setValue("session/running", True)
+    # Only an opted-in session can generate a crash report on the next launch.
+    settings.remove("session/last_action")
+    settings.setValue("session/running", telemetry.telemetry_enabled())
 
     try:
         app.aboutToQuit.connect(lambda: _set_macos_activation_policy("accessory"))

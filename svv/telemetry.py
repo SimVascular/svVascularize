@@ -7,7 +7,7 @@ from traceback import walk_tb
 from typing import Optional
 
 _client = None
-_EXCEPTHOOK_INSTALLED = False
+_previous_hook = None
 
 _DEFAULT_GUI_DSN: str = (
     "https://c76b4f3a871ce81fb7d5b55df436e6fc@"
@@ -51,19 +51,45 @@ def _before_send(event, hint):
     return clean
 
 
+def disabled_by_environment() -> bool:
+    return os.environ.get("SVV_TELEMETRY_DISABLED", "").strip() == "1"
+
+
+def disable_telemetry() -> None:
+    """Stop reporting when the GUI closes or a new session declines consent."""
+    global _client, _previous_hook
+    client, _client = _client, None
+    if sys.excepthook is _excepthook:
+        sys.excepthook = _previous_hook
+        _previous_hook = None
+    if client is not None:
+        try:
+            client.close(timeout=0)
+        except Exception:
+            pass
+
+
 def init_telemetry(dsn: Optional[str], release: str, environment: str = "gui") -> None:
     """Initialize an isolated client after opt-in, using the GUI DSN by default."""
-    global _client, _EXCEPTHOOK_INSTALLED
+    global _client, _previous_hook
 
-    if _client is not None or os.environ.get("SVV_TELEMETRY_DISABLED", "").strip() == "1":
+    if disabled_by_environment():
+        disable_telemetry()
+        return
+    if _client is not None:
         return
 
     try:
         import sentry_sdk
 
-        # Do not replace a host's client or inherit its scope, attachments or hooks.
+        # Use a private client so the host's scope and attachments stay separate.
         _client = sentry_sdk.Client(
-            dsn=dsn or _DEFAULT_GUI_DSN,
+            dsn=(
+                dsn
+                or os.environ.get("SVV_SENTRY_DSN", "").strip()
+                or os.environ.get("SENTRY_DSN", "").strip()
+                or _DEFAULT_GUI_DSN
+            ),
             release=release,
             environment=environment,
             default_integrations=False,
@@ -71,33 +97,28 @@ def init_telemetry(dsn: Optional[str], release: str, environment: str = "gui") -
             send_default_pii=False,
             before_send=_before_send,
         )
-        if not _EXCEPTHOOK_INSTALLED:
-            _install_global_excepthook()
-            _EXCEPTHOOK_INSTALLED = True
+        if _previous_hook is None:
+            _previous_hook = sys.excepthook
+            sys.excepthook = _excepthook
     except Exception:
         # An unavailable or misconfigured SDK must not prevent GUI startup.
         _client = None
 
 
-def _install_global_excepthook() -> None:
+def _excepthook(exc_type, exc_value, exc_traceback):
     """Report unhandled GUI errors and preserve the host's exception hook."""
-    original_hook = sys.excepthook
-
-    def _hook(exc_type, exc_value, exc_traceback):
-        if telemetry_enabled() and exc_type is not KeyboardInterrupt and any(
-            str(frame.f_globals.get("__name__")).startswith("svv.visualize.gui")
-            for frame, _ in walk_tb(exc_traceback)
-        ):
-            capture_exception(exc_value, action="unhandled_exception")
-        if original_hook:
-            original_hook(exc_type, exc_value, exc_traceback)
-
-    sys.excepthook = _hook
+    if exc_type is not KeyboardInterrupt and any(
+        frame.f_globals.get("__package__") == "svv.visualize.gui"
+        for frame, _ in walk_tb(exc_traceback)
+    ):
+        capture_exception(exc_value, action="unhandled_exception")
+    if _previous_hook is not None:
+        _previous_hook(exc_type, exc_value, exc_traceback)
 
 
 def telemetry_enabled() -> bool:
     """Check the environment override on every report, including worker errors."""
-    return _client is not None and os.environ.get("SVV_TELEMETRY_DISABLED", "").strip() != "1"
+    return _client is not None and not disabled_by_environment()
 
 
 def _capture(action: str, level: str, exc: Optional[BaseException] = None) -> None:

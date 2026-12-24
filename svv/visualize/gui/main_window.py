@@ -2900,6 +2900,7 @@ class VascularizeGUI(QMainWindow):
 
         # Save current layout
         self._save_layout()
+        telemetry.disable_telemetry()
 
         # Mark session as cleanly closed so that next launch does not treat it
         # as a crash. This must happen late in shutdown to avoid false
