@@ -361,7 +361,7 @@ boundary_points = domain.get_boundary_points(n=500)</code></pre>
                                 <h4>Returns</h4>
                                 <ul>
                                     <li><code>boundary</code> (pv.PolyData): Boundary mesh</li>
-                                    <li><code>grid</code> (pv.DataSet): Grid used for boundary extraction</li>
+                                    <li><code>grid</code> is a <code>pv.ImageData</code> grid in 3D or a <code>pv.PolyData</code> plane in 2D. Read the sampled field from <code>grid.point_data["values"]</code>.</li>
                                 </ul>
                             </div>
                         </div>
