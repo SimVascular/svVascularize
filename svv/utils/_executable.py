@@ -1,3 +1,6 @@
+# Copyright (c) Stanford University, The Regents of the University of California, and others.
+# See Copyright-Notice.txt for license terms.
+
 """Shared launch and permission fallback for packaged executables."""
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ import stat
 import subprocess
 import tempfile
 from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -32,13 +36,6 @@ def _is_exec_format_error(error: OSError) -> bool:
     return error.errno == errno.ENOEXEC or getattr(error, "winerror", None) == 193
 
 
-def _uid_suffix() -> str:
-    try:
-        return str(os.getuid())
-    except Exception:
-        return "unknown"
-
-
 def _run_roots(cache_name: str) -> tuple[Path, ...]:
     roots = []
     env_root = os.environ.get(f"SVV_{cache_name.upper()}_RUN_DIR")
@@ -46,7 +43,7 @@ def _run_roots(cache_name: str) -> tuple[Path, ...]:
         with suppress(RuntimeError):
             roots.append(Path(env_root).expanduser())
     with suppress(OSError):
-        roots.append(Path(tempfile.gettempdir()))
+        roots.append(Path(os.path.realpath(tempfile.gettempdir())))
     if os.name == "nt":
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
         if base:
@@ -66,11 +63,64 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _cached_executable(exe: Path, directory: Path, digest: str) -> Path:
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _checked_stat(path: Path, *, private: bool) -> os.stat_result:
+    info = path.lstat()
+    if os.name == "nt":
+        unsafe = info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    elif private:
+        unsafe = info.st_uid != os.geteuid() or info.st_mode & 0o077
+    else:
+        # Shared temporary directories must protect other users' entries.
+        writable = info.st_mode & 0o022
+        unsafe = info.st_uid not in (0, os.geteuid()) or (writable and not info.st_mode & stat.S_ISVTX)
+    if unsafe:
+        raise PermissionError(f"Unsafe executable cache path: {path}")
+    return info
+
+
+@lru_cache(maxsize=None)
+def _windows_cache(root: Path, digest: str) -> tuple[tempfile.TemporaryDirectory, os.stat_result]:
+    # Windows stat cannot verify ownership. Remember the directory we created.
+    cache = tempfile.TemporaryDirectory(prefix=f"svv-{digest}-", dir=root)
+    return cache, os.lstat(cache.name)
+
+
+def _cache_directory(root: Path, digest: str) -> Path:
+    # Use an absolute path even when the subprocess has a different working directory.
+    root = root.absolute()
+    for parent in (*reversed(root.parents), root):
+        try:
+            info = _checked_stat(parent, private=False)
+        except FileNotFoundError:
+            parent.mkdir(mode=0o700, exist_ok=True)
+            info = _checked_stat(parent, private=False)
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotADirectoryError(parent)
+
+    # The digest identifies the build without using architecture overrides as paths.
+    if os.name == "nt":
+        cache, original = _windows_cache(root, digest)
+        directory = Path(cache.name)
+        if not os.path.samestat(original, _checked_stat(directory, private=True)):
+            raise PermissionError(f"Executable cache directory changed at {directory}")
+        return directory
+
+    directory = root / f"svv-{os.geteuid()}-{digest}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if not stat.S_ISDIR(_checked_stat(directory, private=True).st_mode):
+        raise NotADirectoryError(directory)
+    return directory
+
+
+def _cached_executable(exe: Path, root: Path, digest: str) -> Path:
+    directory = _cache_directory(root, digest)
     cached = directory / exe.name
-    if cached.is_file() and _sha256(cached) == digest:
-        return cached
+    with suppress(FileNotFoundError):
+        info = _checked_stat(cached, private=True)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PermissionError(f"Unsafe cached executable: {cached}")
+        if _sha256(cached) == digest:
+            return cached
 
     # Stage on the same filesystem so concurrent launches only see complete files.
     with tempfile.TemporaryDirectory(dir=directory) as staging:
@@ -89,9 +139,7 @@ def run_executable(
     *,
     name: str,
     cache_name: str,
-    os_dir: str,
-    arch: str,
-    tool: Optional[str] = None,
+    context: str,
     stdout=None,
     stderr=None,
     cwd=None,
@@ -123,11 +171,9 @@ def run_executable(
             last_exec_error = error
             continue
 
-        prefix = cache_name.replace("_", "-")
         for root in _run_roots(cache_name):
             try:
-                directory = root / f"svv-{prefix}-{_uid_suffix()}" / os_dir / arch / digest
-                cached = _cached_executable(exe, directory, digest)
+                cached = _cached_executable(exe, root, digest)
             except OSError as error:
                 last_exec_error = error
                 continue
@@ -138,8 +184,6 @@ def run_executable(
                     raise
                 last_exec_error = error
 
-    context = f"for tool={tool!r} " if tool else ""
-    context += f"(os={os_dir}, arch={arch})"
     tried = "\n  - ".join(str(p) for p in candidates)
     if last_exec_error is not None:
         raise RuntimeError(
