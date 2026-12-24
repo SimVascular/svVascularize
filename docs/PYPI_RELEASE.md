@@ -73,10 +73,19 @@ that the version push will succeed.
 
 ## Update a native tool
 
-CI and `setup.py` check fresh downloads of MMG, svZeroDSolver and TetGen CLI
-against [`native_sources.json`](../native_sources.json). The source distribution
-includes this manifest. Use a clean build directory and leave
-`SVV_TETGEN_CLI_URL` unset to check the default archives.
+CI and `setup.py` verify MMG, svZeroDSolver and TetGen CLI archives against
+[`native_sources.json`](../native_sources.json) before extraction. The source
+distribution includes this manifest.
+
+`setup.py` checks for `mmg.tar.gz`, `svZeroDSolver.tar.gz` and `tetgen-cli.tar.gz`
+in the working directory before downloading. It verifies a private copy and
+extracts it into a fresh directory for each build. If a cached archive fails
+verification, investigate the mismatch and move the file aside before retrying.
+
+If you set `SVV_TETGEN_CLI_URL`, also set `SVV_TETGEN_CLI_SHA256` to the
+64-digit hexadecimal SHA-256 of the reviewed compressed archive. This digest
+also applies to a cached `tetgen-cli.tar.gz`. Without a URL override, the
+manifest supplies the digest.
 
 Compare the proposed archive with the reviewed commit in an independent
 upstream clone. For example, with `pyvista/tetgen` cloned into `tetgen/`,
