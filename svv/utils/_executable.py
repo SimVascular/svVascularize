@@ -58,15 +58,24 @@ def _run_roots(cache_name: str) -> tuple[Path, ...]:
     return tuple(dict.fromkeys(roots))
 
 
-def _sha256_short(path: Path) -> Optional[str]:
-    try:
-        h = hashlib.sha256()
-        with path.open("rb") as f:
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                h.update(chunk)
-        return h.hexdigest()[:12]
-    except Exception:
-        return None
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _cached_executable(exe: Path, directory: Path, digest: str) -> Path:
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    cached = directory / exe.name
+    if cached.is_file() and _sha256(cached) == digest:
+        return cached
+
+    shutil.copy2(exe, cached)
+    if _sha256(cached) != digest:
+        raise OSError(f"Copied executable does not match {exe}")
+    return cached
 
 
 def run_executable(
@@ -83,6 +92,7 @@ def run_executable(
     cwd=None,
 ) -> Path:
     """Try candidates in order, retrying permission errors from a writable location."""
+
     def launch(path: Path) -> Path:
         _ensure_executable(path)
         subprocess.check_call([str(path), *map(str, args)], stdout=stdout, stderr=stderr, cwd=cwd)
@@ -94,37 +104,34 @@ def run_executable(
             continue
         try:
             return launch(exe)
-        except PermissionError as e:
-            last_exec_error = e
-            digest = _sha256_short(exe)
-            for root in _run_roots(cache_name):
-                try:
-                    prefix = cache_name.replace("_", "-")
-                    base = root / f"svv-{prefix}-{_uid_suffix()}" / os_dir / arch
-                    if digest:
-                        base = base / digest
-                    base.mkdir(parents=True, exist_ok=True)
-                    if os.name != "nt":
-                        try:
-                            base.chmod(0o700)
-                        except Exception:
-                            pass
-                    cached = base / exe.name
-                    try:
-                        if (not cached.is_file()) or (cached.stat().st_size != exe.stat().st_size):
-                            shutil.copy2(exe, cached)
-                    except Exception:
-                        # If copy/overwrite fails (permissions, races), try running whatever exists.
-                        pass
-                    return launch(cached)
-                except OSError as error:
-                    if not isinstance(error, (FileNotFoundError, PermissionError)) and not _is_exec_format_error(error):
-                        raise
-                    last_exec_error = error
-        except OSError as e:
-            if not _is_exec_format_error(e):
+        except PermissionError as error:
+            last_exec_error = error
+        except OSError as error:
+            if not _is_exec_format_error(error):
                 raise
-            last_exec_error = e
+            last_exec_error = error
+            continue
+
+        try:
+            digest = _sha256(exe)
+        except OSError as error:
+            last_exec_error = error
+            continue
+
+        prefix = cache_name.replace("_", "-")
+        for root in _run_roots(cache_name):
+            try:
+                directory = root / f"svv-{prefix}-{_uid_suffix()}" / os_dir / arch / digest
+                cached = _cached_executable(exe, directory, digest)
+            except OSError as error:
+                last_exec_error = error
+                continue
+            try:
+                return launch(cached)
+            except OSError as error:
+                if not isinstance(error, (FileNotFoundError, PermissionError)) and not _is_exec_format_error(error):
+                    raise
+                last_exec_error = error
 
     context = f"for tool={tool!r} " if tool else ""
     context += f"(os={os_dir}, arch={arch})"
