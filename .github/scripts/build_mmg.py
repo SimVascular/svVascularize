@@ -8,7 +8,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 from typing import Optional
-from urllib.request import urlretrieve
+
+from native_sources import download_source
 
 
 MMG_VERSION_DEFAULT = "5.8.0"
@@ -83,8 +84,6 @@ def build_mmg(*, version: str, os_name: str, arch: str, out_dir: Path, jobs: int
     arch = _norm_arch(arch)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    url = f"https://github.com/MmgTools/mmg/archive/refs/tags/v{version}.tar.gz"
-
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         tar_path = tmp / "mmg.tar.gz"
@@ -95,8 +94,7 @@ def build_mmg(*, version: str, os_name: str, arch: str, out_dir: Path, jobs: int
         build_dir.mkdir(parents=True, exist_ok=True)
         install_dir.mkdir(parents=True, exist_ok=True)
 
-        print(f"Downloading MMG v{version}...", flush=True)
-        urlretrieve(url, tar_path)  # nosec - trusted upstream in CI/release flows
+        download_source("MMG", version, tar_path)
 
         print("Extracting MMG...", flush=True)
         with tarfile.open(tar_path, "r:gz") as t:
