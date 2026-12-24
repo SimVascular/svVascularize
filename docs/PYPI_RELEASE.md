@@ -71,6 +71,21 @@ confirm the `Smoke tests` result on passing and failing pull requests and
 check the App's bypass permissions. A valid token alone does not guarantee
 that the version push will succeed.
 
+## Update MMG or svZeroDSolver
+
+The smoke and wheel builds verify downloads against
+[`native_sources.json`](../native_sources.json) before extraction. Compare each
+new archive with an independent checkout of the reviewed upstream commit.
+For example, with that commit checked out in `mmg/`, run this in Bash.
+
+```bash
+git -C mmg archive --prefix=mmg-5.8.0/ HEAD | cmp - <(gzip -dc mmg.tar.gz) &&
+  sha256sum mmg.tar.gz
+```
+
+If the contents match, record the URL and SHA-256 of the compressed file.
+Update the build script's default version and `--version` in both workflows.
+
 ## Verify a release
 
 1. Run `build-only` first. Packaging pull requests also run in this mode.
