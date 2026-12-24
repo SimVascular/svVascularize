@@ -1,6 +1,7 @@
 include LICENSE
 include README.md
 include native_sources.json
+include .github/scripts/native_sources.py
 include requirements.txt
 
 # Include all .pyx files
