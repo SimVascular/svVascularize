@@ -71,6 +71,25 @@ confirm the `Smoke tests` result on passing and failing pull requests and
 check the App's bypass permissions. A valid token alone does not guarantee
 that the version push will succeed.
 
+## Update a release action
+
+[Check PyPI workflow actions](../.github/workflows/release-actions.yml) rejects
+floating action references on pull requests. Scheduled runs check
+[GitHub advisories](https://docs.github.com/en/rest/security-advisories/global-advisories)
+hourly and upstream releases monthly without building or publishing packages.
+If a pin needs review, the run fails and lists it in the summary.
+
+1. Review the changes in the upstream repository and confirm that the release
+   addresses any reported advisory. Resolve its tag to a commit with
+   `gh api repos/OWNER/REPO/commits/TAG --jq .sha`.
+2. Update every matching SHA and version comment in
+   [pypi.yml](../.github/workflows/pypi.yml) and the check workflow. In the
+   pull request, link the upstream release, record the old and new full SHAs
+   and explain the change.
+3. Before merging, have a second reviewer independently verify the upstream
+   repository and commit SHA. Confirm the pull request's `build-only` run
+   passes for both `svv` and `svv-accelerated`, including `validate`.
+
 ## Update a native tool
 
 CI and `setup.py` verify MMG, svZeroDSolver and TetGen CLI archives against
