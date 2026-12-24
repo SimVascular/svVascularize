@@ -15,7 +15,6 @@ import sys
 import os
 import platform
 import subprocess
-from urllib.request import urlretrieve
 import shutil
 import tarfile
 import json
@@ -94,7 +93,7 @@ class NativeSourceError(RuntimeError):
 
 
 @contextmanager
-def _native_build(tool: str, version: str, filename: str, *, url=None):
+def _native_build(tool: str, version: str, filename: str):
     """Give each build a fresh source tree and private CMake output directories."""
     if shutil.which("cmake") is None:
         raise RuntimeError("CMake is not installed or not on the PATH.")
@@ -103,12 +102,9 @@ def _native_build(tool: str, version: str, filename: str, *, url=None):
         work = Path(tmp)
         archive = work / filename
         try:
-            if url is None:
-                helper = Path(__file__).parent / ".github" / "scripts" / "native_sources.py"
-                download_source = run_path(str(helper))["download_source"]
-                download_source(tool, version, archive, cache=Path(filename))
-            else:
-                urlretrieve(url, archive)
+            helper = Path(__file__).parent / ".github" / "scripts" / "native_sources.py"
+            download_source = run_path(str(helper))["download_source"]
+            download_source(tool, version, archive, cache=Path(filename))
             with tarfile.open(archive, "r:gz") as source:
                 _tar_safe_extract(source, work / "src")
         except (OSError, KeyError, ValueError, RuntimeError, tarfile.TarError) as exc:
@@ -518,8 +514,7 @@ def _write_tetgen_cli_cmakelists(cmake_path: str) -> None:
 
 
 def build_tetgen_cli(num_cores=None):
-    url = os.environ.get("SVV_TETGEN_CLI_URL")
-    with _native_build("TetGen CLI", "0.8.3", "tetgen-cli.tar.gz", url=url) as work:
+    with _native_build("TetGen CLI", "0.8.3", "tetgen-cli.tar.gz") as work:
         _compile_tetgen_cli(work, num_cores or os.cpu_count() or 1)
 
 
