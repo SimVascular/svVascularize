@@ -101,16 +101,14 @@ def _native_build(tool: str, version: str, filename: str, *, url=None):
 
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
-        archive = Path(filename)
+        archive = work / filename
         try:
-            if not archive.exists():
-                archive = work / filename
-                if url is None:
-                    helper = Path(__file__).parent / ".github" / "scripts" / "native_sources.py"
-                    download_source = run_path(str(helper))["download_source"]
-                    download_source(tool, version, archive)
-                else:
-                    urlretrieve(url, archive)
+            if url is None:
+                helper = Path(__file__).parent / ".github" / "scripts" / "native_sources.py"
+                download_source = run_path(str(helper))["download_source"]
+                download_source(tool, version, archive, cache=Path(filename))
+            else:
+                urlretrieve(url, archive)
             with tarfile.open(archive, "r:gz") as source:
                 _tar_safe_extract(source, work / "src")
         except (OSError, KeyError, ValueError, RuntimeError, tarfile.TarError) as exc:

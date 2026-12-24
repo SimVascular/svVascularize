@@ -1,16 +1,17 @@
-"""Download native tool archives pinned in the source manifest."""
+"""Stage verified native tool archives for extraction."""
 
 import hashlib
 import json
 import re
 from pathlib import Path
+from typing import Optional
 from urllib.request import urlopen
 
 
 MANIFEST = Path(__file__).resolve().parents[2] / "native_sources.json"
 
 
-def download_source(tool: str, version: str, destination: Path) -> None:
+def download_source(tool: str, version: str, destination: Path, *, cache: Optional[Path] = None) -> None:
     sources = json.loads(MANIFEST.read_text(encoding="utf-8"))
     try:
         source = sources[tool][version]
@@ -21,9 +22,17 @@ def download_source(tool: str, version: str, destination: Path) -> None:
     if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
         raise ValueError(f"Missing or invalid SHA-256 for {tool} v{version} in {MANIFEST.name}")
 
-    print(f"Downloading {tool} v{version}...", flush=True)
+    if cache is not None and cache.exists():
+        if not cache.is_file():
+            raise ValueError(f"Expected a regular archive file at {cache}")
+        response = cache.open("rb")
+    else:
+        print(f"Downloading {tool} v{version}...", flush=True)
+        response = urlopen(source["url"])
+
+    # Extract the bytes we hash, even if the cache changes during the build.
     digest = hashlib.sha256()
-    with urlopen(source["url"]) as response, destination.open("wb") as archive:
+    with response, destination.open("wb") as archive:
         while chunk := response.read(1024 * 1024):
             archive.write(chunk)
             digest.update(chunk)
