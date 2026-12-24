@@ -17,7 +17,7 @@ from svv.visualize.gui.theme import CADTheme, CADIcons
 from svv.tree.data.data import TreeParameters
 from svv.tree.data.units import UnitSystem, _LENGTH_UNITS, _MASS_UNITS, _TIME_UNITS
 import traceback
-from svv.telemetry import capture_exception, capture_message
+from svv import telemetry
 
 # Descriptions shown in info-icon popups beside each parameter label.
 _PARAM_DESCRIPTIONS = {
@@ -207,43 +207,6 @@ class ParameterPanel(QWidget):
         self._generation_cancel_event = None
 
         self._init_ui()
-
-    def _record_telemetry(self, exc=None, message=None, level="error", traceback_str=None, **tags):
-        """Send GUI warnings/errors to telemetry without impacting the UI.
-
-        Parameters
-        ----------
-        exc : Exception, optional
-            Exception to capture. If provided, captures as an exception event.
-        message : str, optional
-            Message to capture. Used when exc is None.
-        level : str
-            Sentry level ("error", "warning", "info").
-        traceback_str : str, optional
-            Full traceback string to include as extra context.
-        **tags
-            Additional tags to attach to the event.
-        """
-        try:
-            if exc is not None:
-                try:
-                    import sentry_sdk  # type: ignore[import]
-
-                    with sentry_sdk.push_scope() as scope:
-                        for key, value in tags.items():
-                            scope.set_tag(key, value)
-                        if traceback_str:
-                            scope.set_extra("full_traceback", traceback_str)
-                        sentry_sdk.capture_exception(exc)
-                        # Flush to ensure the event is sent before the popup blocks
-                        sentry_sdk.flush(timeout=2.0)
-                except Exception:
-                    capture_exception(exc)
-                return
-            if message:
-                capture_message(message, level=level, **tags)
-        except Exception:
-            pass
 
     def shutdown(self):
         """
@@ -1122,11 +1085,7 @@ class ParameterPanel(QWidget):
                 "Please load a domain file before generating trees.\n\n"
                 "Use File > Load Domain to get started."
             )
-            self._record_telemetry(
-                message="Generation requested without a loaded domain",
-                level="warning",
-                action="generate_without_domain",
-            )
+            telemetry.capture_message(action="generate_without_domain", level="warning")
             return
 
         mode = self.mode_combo.currentIndex()
@@ -1197,29 +1156,13 @@ class ParameterPanel(QWidget):
             return None
         except Exception as exc:  # Capture so GUI thread can handle it gracefully
             forest.connections = None
-            # Report the exception to telemetry (if enabled) so background
-            # connect failures are visible even when handled gracefully.
-            try:
-                try:
-                    import sentry_sdk  # type: ignore[import]
-
-                    with sentry_sdk.push_scope() as scope:
-                        scope.set_tag("action", "forest_connect_worker")
-                        sentry_sdk.capture_exception(exc)
-                except Exception:
-                    capture_exception(exc)
-            except Exception:
-                pass
+            telemetry.capture_exception(exc, action="forest_connect_worker")
             return exc
 
     def _connect_existing_forest(self):
         """Connect the currently generated forest if it is not already connected."""
         if not self.parent_gui or not getattr(self.parent_gui, 'forest', None):
-            self._record_telemetry(
-                message="Forest connect requested but no forest generated",
-                level="warning",
-                action="forest_connect_no_forest",
-            )
+            telemetry.capture_message(action="forest_connect_no_forest", level="warning")
             QMessageBox.information(
                 self,
                 "No Forest",
@@ -1230,11 +1173,7 @@ class ParameterPanel(QWidget):
 
         forest = self.parent_gui.forest
         if getattr(forest, 'connections', None) is not None:
-            self._record_telemetry(
-                message="Forest connect requested but already connected",
-                level="info",
-                action="forest_connect_already_connected",
-            )
+            telemetry.capture_message(action="forest_connect_already_connected", level="info")
             QMessageBox.information(
                 self,
                 "Already Connected",
@@ -1260,14 +1199,9 @@ class ParameterPanel(QWidget):
         if self._connect_future is not None:
             return  # Connection already in progress
 
-        # Record last action for crash diagnostics so that if the process is
-        # killed during forest connection, the next GUI launch can report that
-        # this was the last in-flight operation.
-        try:
-            settings = QSettings("svVascularize", "GUI")
-            settings.setValue("session/last_action", "forest_connect")
-        except Exception:
-            pass
+        # A hard crash during this operation can only be reported on the next launch.
+        if telemetry.telemetry_enabled():
+            QSettings("svVascularize", "GUI").setValue("session/last_action", "forest_connect")
 
         if self.parent_gui and hasattr(self.parent_gui, "show_progress"):
             self.parent_gui.show_progress("Connecting forest...")
@@ -1305,22 +1239,10 @@ class ParameterPanel(QWidget):
             exc = future.result()
         except Exception as e:
             exc = e
+            telemetry.capture_exception(exc, action="forest_connect")
 
+        QSettings("svVascularize", "GUI").remove("session/last_action")
         if exc:
-            # Reset last_action now that connect has completed (even if it
-            # failed gracefully inside Python). This ensures that only true
-            # process-killing crashes during connect are reported on next run.
-            try:
-                settings = QSettings("svVascularize", "GUI")
-                current = settings.value("session/last_action", "", type=str)
-                if current == "forest_connect":
-                    settings.setValue("session/last_action", "")
-            except Exception:
-                pass
-            # Ensure connect failures are visible in telemetry even though the
-            # GUI handles them with a warning dialog.
-            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-            self._record_telemetry(exc, action="forest_connect", traceback_str=tb)
             QMessageBox.warning(
                 self,
                 "Forest Connect Warning",
@@ -1352,19 +1274,11 @@ class ParameterPanel(QWidget):
     # ---- Long-running task helpers ----
     def _start_generation_task(self, title, total_steps, task_fn, on_success):
         if self._generation_future is not None:
-            self._record_telemetry(
-                message="Generation requested while another generation is running",
-                level="info",
-                action="generation_already_running",
-            )
+            telemetry.capture_message(action="generation_already_running", level="info")
             QMessageBox.information(self, "Task Running", "Please wait for the current operation to finish.")
             return
         if self._connect_future is not None:
-            self._record_telemetry(
-                message="Generation requested while forest connection is running",
-                level="info",
-                action="generation_connect_running",
-            )
+            telemetry.capture_message(action="generation_connect_running", level="info")
             QMessageBox.information(self, "Forest Connection Running", "Please wait for the forest connection to finish.")
             return
 
@@ -1432,7 +1346,7 @@ class ParameterPanel(QWidget):
                     self.parent_gui.log_output(tb)
                 except Exception:
                     pass
-            self._record_telemetry(exc, action="generation_worker", traceback_str=tb)
+            telemetry.capture_exception(exc, action="generation_worker")
             QMessageBox.critical(self, "Generation Error", f"Failed to complete operation:\n\n{exc}")
             if self.parent_gui:
                 self.parent_gui.update_status("Generation failed")
@@ -1446,8 +1360,7 @@ class ParameterPanel(QWidget):
         try:
             on_success(result)
         except Exception as exc:
-            tb = traceback.format_exc()
-            self._record_telemetry(exc, action="generation_finalize", traceback_str=tb)
+            telemetry.capture_exception(exc, action="generation_finalize")
             QMessageBox.critical(self, "Generation Error", f"Failed to finalize results:\n\n{exc}")
             if self.parent_gui:
                 self.parent_gui.update_status("Generation failed")
