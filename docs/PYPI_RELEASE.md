@@ -71,20 +71,32 @@ confirm the `Smoke tests` result on passing and failing pull requests and
 check the App's bypass permissions. A valid token alone does not guarantee
 that the version push will succeed.
 
-## Update MMG or svZeroDSolver
+## Update a native tool
 
-The smoke and wheel builds verify downloads against
-[`native_sources.json`](../native_sources.json) before extraction. Compare each
-new archive with an independent checkout of the reviewed upstream commit.
-For example, with that commit checked out in `mmg/`, run this in Bash.
+CI and `setup.py` check fresh downloads of MMG, svZeroDSolver and TetGen CLI
+against [`native_sources.json`](../native_sources.json). The source distribution
+includes this manifest. Use a clean build directory and leave
+`SVV_TETGEN_CLI_URL` unset to check the default archives.
+
+Compare the proposed archive with the reviewed commit in an independent
+upstream clone. For example, with `pyvista/tetgen` cloned into `tetgen/`,
+check TetGen CLI 0.8.3 in Bash.
 
 ```bash
-git -C mmg archive --prefix=mmg-5.8.0/ HEAD | cmp - <(gzip -dc mmg.tar.gz) &&
-  sha256sum mmg.tar.gz
+version=0.8.3
+commit=af5ff36f069f7f203db031c24e1f05d109d8c25c
+url="https://github.com/pyvista/tetgen/archive/refs/tags/v$version.tar.gz"
+curl -fsSL "$url" -o tetgen.tar.gz &&
+  gzip -t tetgen.tar.gz &&
+  git -C tetgen archive --prefix="tetgen-$version/" "$commit" |
+    cmp - <(gzip -dc tetgen.tar.gz) &&
+  sha256sum tetgen.tar.gz
 ```
 
-If the contents match, record the URL and SHA-256 of the compressed file.
-Update the build script's default version and `--version` in both workflows.
+Only after the contents match, record the URL and SHA-256 of the **compressed**
+file under the tool and version. Update the version in `setup.py`. For MMG and
+svZeroDSolver, also update the build script's default and `--version` in both
+workflows. For TetGen CLI, check that `_patch_tetgen_cli_source` still applies.
 
 ## Verify a release
 
