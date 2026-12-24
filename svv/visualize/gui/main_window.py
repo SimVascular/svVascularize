@@ -32,7 +32,7 @@ from svv.visualize.gui.parameter_panel import ParameterPanel
 from svv.visualize.gui.theme import CADTheme, CADIcons
 import svv.tree.tree as _svv_tree_mod
 import svv.forest.forest as _svv_forest_mod
-from svv.telemetry import capture_exception, capture_message
+from svv import telemetry
 from svv.visualize.spline_export import export_spline_files
 
 
@@ -1057,7 +1057,7 @@ class VascularizeGUI(QMainWindow):
                     json.dump(config, f, indent=2)
                 self.update_status("Configuration saved")
             except Exception as e:
-                self._record_telemetry(e, action="save_configuration")
+                telemetry.capture_exception(e, action="save_configuration")
                 self.update_status("Save failed")
                 QMessageBox.critical(
                     self,
@@ -1068,11 +1068,7 @@ class VascularizeGUI(QMainWindow):
     def save_domain_dialog(self):
         """Save the current domain to a .dmn file."""
         if self.domain is None:
-            self._record_telemetry(
-                message="Save domain requested but no domain loaded",
-                level="warning",
-                action="save_domain_no_domain",
-            )
+            telemetry.capture_message(action="save_domain_no_domain", level="warning")
             QMessageBox.warning(
                 self,
                 "No Domain",
@@ -1171,9 +1167,7 @@ class VascularizeGUI(QMainWindow):
                 f"• Include full mesh: {'Yes' if include_mesh else 'No'}"
             )
         except Exception as e:
-            import traceback
-            tb = traceback.format_exc()
-            self._record_telemetry(e, action="save_domain", traceback_str=tb)
+            telemetry.capture_exception(e, action="save_domain")
             self.update_status("Save failed")
             QMessageBox.critical(
                 self,
@@ -1194,11 +1188,7 @@ class VascularizeGUI(QMainWindow):
             obj_type = "tree"
 
         if obj is None:
-            self._record_telemetry(
-                message="Save vascular object requested but no tree/forest generated",
-                level="warning",
-                action="save_vascular_no_object",
-            )
+            telemetry.capture_message(action="save_vascular_no_object", level="warning")
             QMessageBox.warning(
                 self,
                 "No Vascular Object",
@@ -1302,9 +1292,7 @@ class VascularizeGUI(QMainWindow):
                 f"then call set_domain() to restore domain operations."
             )
         except Exception as e:
-            import traceback
-            tb = traceback.format_exc()
-            self._record_telemetry(e, action=f"save_{obj_type}", traceback_str=tb)
+            telemetry.capture_exception(e, action=f"save_{obj_type}")
             self.update_status("Save failed")
             QMessageBox.critical(
                 self,
@@ -1334,11 +1322,7 @@ class VascularizeGUI(QMainWindow):
                 "No generated Tree or Forest was found.\n\n"
                 "Generate a network first using the Generate menu or panel."
             )
-            self._record_telemetry(
-                message="Operation requested without a generated Tree/Forest",
-                level="warning",
-                action="require_synthetic_object",
-            )
+            telemetry.capture_message(action="require_synthetic_object", level="warning")
         return obj
 
     @staticmethod
@@ -1502,7 +1486,7 @@ class VascularizeGUI(QMainWindow):
             )
             self.update_status(f"Constrained tissue mesh saved to {file_path}")
         except Exception as e:
-            self._record_telemetry(e, action=f"{operation}_constrained_tissue_mesh")
+            telemetry.capture_exception(e, action=f"{operation}_constrained_tissue_mesh")
             self.update_status(f"Constrained tissue mesh {operation} failed")
             QMessageBox.critical(
                 self,
@@ -1565,7 +1549,7 @@ class VascularizeGUI(QMainWindow):
                 raise ValueError("Centerline export did not return a PyVista PolyData object.")
             self.update_status(f"Centerlines exported to {file_path}")
         except Exception as e:
-            self._record_telemetry(e, action="export_centerlines")
+            telemetry.capture_exception(e, action="export_centerlines")
             QMessageBox.critical(
                 self,
                 "Export Centerlines Failed",
@@ -1776,7 +1760,7 @@ class VascularizeGUI(QMainWindow):
                 raise ValueError("Selected object does not support solid export.")
             self.update_status(f"Solids exported to {out_dir}")
         except Exception as e:
-            self._record_telemetry(e, action="export_solids")
+            telemetry.capture_exception(e, action="export_solids")
             QMessageBox.critical(
                 self,
                 "Export Solids Failed",
@@ -1819,7 +1803,7 @@ class VascularizeGUI(QMainWindow):
             self.log_output(f"[0D] exported files to {export_path}")
             self.update_status(f"0D simulation files exported to {export_path}")
         except Exception as exc:
-            self._record_telemetry(exc, action=action_name)
+            telemetry.capture_exception(exc, action=action_name)
             QMessageBox.critical(
                 self,
                 "Export 0D Simulation Failed",
@@ -1966,11 +1950,7 @@ class VascularizeGUI(QMainWindow):
                         "Invalid Inlets",
                         "Inlet list must be a comma-separated list of integers (tree indices)."
                     )
-                    self._record_telemetry(
-                        message="Invalid inlet list format for 0D export dialog",
-                        level="warning",
-                        action="export_0d_invalid_inlets",
-                    )
+                    telemetry.capture_message(action="export_0d_invalid_inlets", level="warning")
                     return None
         if is_forest and not inlets:
             QMessageBox.warning(
@@ -2019,7 +1999,7 @@ class VascularizeGUI(QMainWindow):
         try:
             os.makedirs(target_path, exist_ok=True)
         except Exception as exc:
-            self._record_telemetry(exc, action="export_0d_output_folder")
+            telemetry.capture_exception(exc, action="export_0d_output_folder")
             QMessageBox.critical(
                 self,
                 "Output Folder Error",
@@ -2138,7 +2118,7 @@ class VascularizeGUI(QMainWindow):
             self._zerod_pipeline_log_handle = open(self._zerod_pipeline_log_path, "a", encoding="utf-8")
         except Exception as exc:
             self._zerod_pipeline_log_handle = None
-            self._record_telemetry(exc, action="zerod_pipeline_log_open")
+            telemetry.capture_exception(exc, action="zerod_pipeline_log_open")
 
         self._show_output_console()
         self._append_0d_log_line(f"[0D] starting Build & Simulate pipeline in {export_path}")
@@ -2382,7 +2362,7 @@ class VascularizeGUI(QMainWindow):
         except ProcessLookupError:
             pass
         except Exception as exc:
-            self._record_telemetry(exc, action="zerod_pipeline_signal_child")
+            telemetry.capture_exception(exc, action="zerod_pipeline_signal_child")
 
     def _finish_0d_pipeline(self, *, success: bool, message: str, canceled: bool = False) -> None:
         export_path = self._zerod_pipeline_export_path
@@ -2463,7 +2443,7 @@ class VascularizeGUI(QMainWindow):
         try:
             opened = inspector.open_solution(pvd_path)
         except Exception as exc:
-            self._record_telemetry(exc, action="zerod_pipeline_auto_open")
+            telemetry.capture_exception(exc, action="zerod_pipeline_auto_open")
             return None
         return pvd_path if opened else None
 
@@ -2511,7 +2491,7 @@ class VascularizeGUI(QMainWindow):
             sim.export_3d_fluid_simulation()
             self.update_status(f"3D simulation setup written to {out_dir}")
         except Exception as e:
-            self._record_telemetry(e, action="export_3d")
+            telemetry.capture_exception(e, action="export_3d")
             QMessageBox.critical(
                 self,
                 "Export 3D Simulation Failed",
@@ -2629,11 +2609,7 @@ class VascularizeGUI(QMainWindow):
                             "Invalid Inlet Trees",
                             "Each network inlet tree list must be a comma-separated list of integers."
                         )
-                        self._record_telemetry(
-                            message="Invalid inlet tree list format for spline export dialog",
-                            level="warning",
-                            action="export_splines_invalid_inlet_roots",
-                        )
+                        telemetry.capture_message(action="export_splines_invalid_inlet_roots", level="warning")
                         return
 
         file_path, _ = QFileDialog.getSaveFileName(
@@ -2677,7 +2653,7 @@ class VascularizeGUI(QMainWindow):
                 else:
                     self.update_status(f"Exported {len(written)} spline file(s)")
         except Exception as e:
-            self._record_telemetry(e, action="export_splines")
+            telemetry.capture_exception(e, action="export_splines")
             QMessageBox.critical(
                 self,
                 "Export Splines Failed",
@@ -2695,46 +2671,6 @@ class VascularizeGUI(QMainWindow):
             "Built with PySide6 and PyVista<br>"
             "© SimVascular"
         )
-
-    def _record_telemetry(self, exc=None, message: Optional[str] = None, level: str = "error",
-                          traceback_str: Optional[str] = None, **tags):
-        """
-        Send errors or warnings to telemetry without interrupting the GUI.
-
-        Parameters
-        ----------
-        exc : Exception, optional
-            Exception to capture. If provided, captures as an exception event.
-        message : str, optional
-            Message to capture. Used when exc is None.
-        level : str
-            Sentry level ("error", "warning", "info").
-        traceback_str : str, optional
-            Full traceback string to include as extra context.
-        **tags
-            Additional tags to attach to the event.
-        """
-        try:
-            if exc is not None:
-                try:
-                    import sentry_sdk  # type: ignore[import]
-
-                    with sentry_sdk.push_scope() as scope:
-                        for key, value in tags.items():
-                            scope.set_tag(key, value)
-                        if traceback_str:
-                            scope.set_extra("full_traceback", traceback_str)
-                        sentry_sdk.capture_exception(exc)
-                        # Flush to ensure the event is sent before the popup blocks
-                        sentry_sdk.flush(timeout=2.0)
-                except Exception:
-                    capture_exception(exc)
-                return
-            if message:
-                capture_message(message, level=level, **tags)
-        except Exception:
-            # Telemetry should never break the UI
-            pass
 
     def update_status(self, message):
         """Update status bar message."""
@@ -2819,69 +2755,20 @@ class VascularizeGUI(QMainWindow):
             self.vtk_widget.set_scale_bar_unit(unit_symbol)
 
     def _trigger_telemetry_test(self):
-        """
-        Send a synthetic error to the telemetry backend without crashing the GUI.
-
-        This is a local debug helper to verify that Sentry/telemetry is wired
-        correctly. It will only send if telemetry has been initialized.
-        """
-        # Provide immediate feedback if telemetry is not active so users do not
-        # expect an event to appear in Sentry when it cannot be sent.
-        try:
-            import svv.telemetry as _telemetry_mod
-
-            if not getattr(_telemetry_mod, "telemetry_enabled", lambda: False)():
-                # Diagnose why telemetry is not enabled
-                reasons = []
-
-                # Check if sentry_sdk is installed
-                try:
-                    import sentry_sdk
-                except ImportError:
-                    reasons.append("• sentry-sdk is not installed (run: pip install sentry-sdk)")
-
-                # Check user consent setting
-                try:
-                    settings = QSettings("svVascularize", "GUI")
-                    if settings.contains("telemetry/enabled"):
-                        if not settings.value("telemetry/enabled", False, type=bool):
-                            reasons.append("• Crash reporting was declined at startup")
-                    else:
-                        reasons.append("• Crash reporting consent has not been set yet")
-                except Exception:
-                    pass
-
-                # Check if disabled via environment
-                if os.environ.get("SVV_TELEMETRY_DISABLED", "").strip() == "1":
-                    reasons.append("• SVV_TELEMETRY_DISABLED=1 is set in environment")
-
-                if not reasons:
-                    reasons.append("• Unknown reason - telemetry initialization may have failed")
-
-                reason_text = "\n".join(reasons)
-                QMessageBox.warning(
-                    self,
-                    "Telemetry Not Enabled",
-                    f"Telemetry is currently disabled or not initialized.\n\n"
-                    f"Possible reasons:\n{reason_text}\n\n"
-                    f"To enable telemetry:\n"
-                    f"1. Install sentry-sdk: pip install sentry-sdk\n"
-                    f"2. Delete ~/.config/svVascularize/GUI.conf to reset consent\n"
-                    f"3. Restart the GUI and click 'Yes' on the crash reporting dialog"
-                )
-                return
-        except Exception:
-            # If anything goes wrong during the check, fall back to attempting
-            # a capture so we do not crash the GUI.
-            pass
+        """Send a synthetic error only when crash reporting is enabled."""
+        if not telemetry.telemetry_enabled():
+            QMessageBox.warning(
+                self,
+                "Telemetry Not Enabled",
+                "No test report was sent. Crash reporting requires consent at startup "
+                "and the sentry-sdk package. SVV_TELEMETRY_DISABLED=1 overrides consent.",
+            )
+            return
 
         try:
             raise RuntimeError("svVascularize GUI telemetry test error")
-        except Exception as exc:
-            try:
-                capture_exception(exc)
-            except Exception:
-                pass
+        except RuntimeError as exc:
+            telemetry.capture_exception(exc, action="telemetry_test")
         QMessageBox.information(
             self,
             "Telemetry Test",
@@ -3013,6 +2900,7 @@ class VascularizeGUI(QMainWindow):
 
         # Save current layout
         self._save_layout()
+        telemetry.disable_telemetry()
 
         # Mark session as cleanly closed so that next launch does not treat it
         # as a crash. This must happen late in shutdown to avoid false
@@ -3103,12 +2991,7 @@ class VascularizeGUI(QMainWindow):
                         # works, but record the failure in telemetry for diagnosis.
                         build_failed = True
                         build_error_msg = str(exc)
-                        try:
-                            import traceback
-                            tb = traceback.format_exc()
-                            self._record_telemetry(exc, action="load_domain_build", traceback_str=tb)
-                        except Exception:
-                            pass
+                        telemetry.capture_exception(exc, action="load_domain_build")
                         report_progress(90, "Domain build failed (continuing without mesh)")
 
                 # Store build status on domain for later reference
@@ -3154,12 +3037,7 @@ class VascularizeGUI(QMainWindow):
                 except Exception as exc:
                     build_failed = True
                     build_error_msg = str(exc)
-                    try:
-                        import traceback
-                        tb = traceback.format_exc()
-                        self._record_telemetry(exc, action="load_mesh_build", traceback_str=tb)
-                    except Exception:
-                        pass
+                    telemetry.capture_exception(exc, action="load_mesh_build")
                     report_progress(90, "Domain build failed (continuing without mesh)")
 
                 # Store build status on domain for later reference
@@ -3189,11 +3067,7 @@ class VascularizeGUI(QMainWindow):
 
     def _start_domain_load(self, file_path: str):
         if self._load_future is not None:
-            self._record_telemetry(
-                message="Domain load requested while another load is in progress",
-                level="info",
-                action="domain_load_already_running",
-            )
+            telemetry.capture_message(action="domain_load_already_running", level="info")
             QMessageBox.information(self, "Load In Progress", "Please wait for the current domain load to finish.")
             return
 
@@ -3327,7 +3201,7 @@ class VascularizeGUI(QMainWindow):
 
         if isinstance(result, Exception):
             self.update_status("Failed to load domain")
-            self._record_telemetry(result, action="load_domain_async")
+            telemetry.capture_exception(result, action="load_domain_async")
             QMessageBox.critical(
                 self,
                 "Error Loading Domain",
@@ -3347,11 +3221,7 @@ class VascularizeGUI(QMainWindow):
         # Warn user if domain build failed (mesh not available)
         if getattr(result, '_build_failed', False):
             error_msg = getattr(result, '_build_error', 'Unknown error')
-            self._record_telemetry(
-                message=f"Domain build failed: {error_msg}",
-                level="warning",
-                action="domain_build_failed_warning",
-            )
+            telemetry.capture_message(action="domain_build_failed_warning", level="warning")
             QMessageBox.warning(
                 self,
                 "Domain Build Warning",
