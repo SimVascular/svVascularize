@@ -24,6 +24,8 @@ import re
 import inspect
 from pathlib import Path
 import multiprocessing
+from runpy import run_path
+from tempfile import TemporaryDirectory
 from textwrap import dedent
 
 num_cores = multiprocessing.cpu_count() // 2
@@ -91,6 +93,29 @@ def remove_directory_tree(directory_path):
     """
     if os.path.exists(directory_path) and os.path.isdir(directory_path):
         shutil.rmtree(directory_path)
+
+
+class NativeSourceError(RuntimeError):
+    """A missing or invalid source pin must stop even an optional build."""
+
+
+def _download_native_source(tool: str, version: str, filename: str, *, url=None) -> None:
+    if os.path.exists(filename):
+        return
+
+    # Never leave a partial or rejected download for a later build to reuse.
+    with TemporaryDirectory(dir=".") as tmp:
+        archive = Path(tmp) / filename
+        if url is None:
+            helper = Path(__file__).parent / ".github" / "scripts" / "native_sources.py"
+            try:
+                download_source = run_path(str(helper))["download_source"]
+                download_source(tool, version, archive)
+            except (FileNotFoundError, KeyError, ValueError, RuntimeError) as exc:
+                raise NativeSourceError(str(exc)) from None
+        else:
+            urlretrieve(url, archive)
+        archive.replace(filename)
 
 
 def _tar_safe_extract(t: tarfile.TarFile, dest: str) -> None:
@@ -250,14 +275,10 @@ def build_mmg(num_cores=None):
     if shutil.which("cmake") is None:
         raise RuntimeError("CMake is not installed or not on the PATH.")
 
-    download_url_mmg = "https://github.com/MmgTools/mmg/archive/refs/tags/v5.8.0.tar.gz"
     tarball_path_mmg = "mmg.tar.gz"
     source_extract_root = "mmg"
 
-    # Download mmg if not present
-    if not os.path.exists(tarball_path_mmg):
-        print(f"Downloading {download_url_mmg}...")
-        urlretrieve(download_url_mmg, tarball_path_mmg)
+    _download_native_source("MMG", "5.8.0", tarball_path_mmg)
 
     # Extract mmg if not already extracted
     if not os.path.exists(source_extract_root):
@@ -534,21 +555,14 @@ def build_tetgen_cli(num_cores=None):
     if shutil.which("cmake") is None:
         raise RuntimeError("CMake is not installed or not on the PATH.")
 
-    download_url_tetgen = os.environ.get(
-        "SVV_TETGEN_CLI_URL",
-        "https://github.com/pyvista/tetgen/archive/refs/tags/v0.8.3.tar.gz",
-    )
     tarball_path_tetgen = "tetgen-cli.tar.gz"
     source_extract_root = os.path.abspath("tetgen-cli-src")
     build_dir_tetgen = os.path.abspath(os.path.join("bin", "tetgen-cli"))
     wrapper_dir_tetgen = os.path.abspath(os.path.join("bin", "tetgen-cli-wrapper"))
 
-    try:
-        if not os.path.exists(tarball_path_tetgen):
-            print(f"Downloading {download_url_tetgen}...")
-            urlretrieve(download_url_tetgen, tarball_path_tetgen)
-    except Exception as e:
-        raise RuntimeError("Error downloading TetGen CLI archive.") from e
+    _download_native_source(
+        "TetGen CLI", "0.8.3", tarball_path_tetgen, url=os.environ.get("SVV_TETGEN_CLI_URL")
+    )
 
     try:
         if not os.path.exists(source_extract_root):
@@ -649,19 +663,14 @@ def build_0d(num_cores=None):
     if shutil.which("cmake") is None:
         raise RuntimeError("CMake is not installed or not on the PATH.")
 
-    download_url_0d = "https://github.com/SimVascular/svZeroDSolver/archive/refs/tags/v3.0.tar.gz"
+    version = "3.0"
     tarball_path_0d = "svZeroDSolver.tar.gz"
     source_path_0d = os.path.abspath("svZeroDSolver")
 
     # Build up our cmake configure command
     cmake_cmd = ["cmake", "-Wno-dev", "-Wno-deprecated"]
 
-    try:
-        if not os.path.exists(tarball_path_0d):
-            print(f"Downloading {download_url_0d}...")
-            urlretrieve(download_url_0d, tarball_path_0d)
-    except Exception as e:
-        raise RuntimeError("Error downloading svZeroDSolver archive.") from e
+    _download_native_source("svZeroDSolver", version, tarball_path_0d)
 
     try:
         if not os.path.exists(source_path_0d):
@@ -688,7 +697,7 @@ def build_0d(num_cores=None):
     cmake_cmd += [
         "-DCMAKE_BUILD_TYPE=Release",
         "-B", build_dir_0d,
-        "-S", source_path_0d+os.sep+"svZeroDSolver-3.0"
+        "-S", os.path.join(source_path_0d, f"svZeroDSolver-{version}")
     ]
 
     # Run configure step
@@ -880,20 +889,22 @@ class DownloadAndBuildExt(build_ext):
                 selected.append("svZeroDSolver")
             print("Building native binaries:", " + ".join(selected))
 
-        if build_mmg_flag:
+        def build_optional(name, build):
             try:
-                build_mmg(num_cores=num_cores)
-            except Exception as e:
-                print(f"Warning: MMG build failed ({e}). Continuing without building MMG.")
+                build(num_cores=num_cores)
+            except NativeSourceError:
+                raise
+            except Exception as exc:
+                print(f"Warning: {name} build failed ({exc}). Continuing without building {name}.")
+
+        if build_mmg_flag:
+            build_optional("MMG", build_mmg)
 
         if build_tetgen_cli_flag:
             build_tetgen_cli(num_cores=self.parallel or num_cores)
 
         if build_0d_flag:
-            try:
-                build_0d(num_cores=num_cores)
-            except Exception as e:
-                print(f"Warning: svZeroDSolver build failed ({e}). Continuing without building solver.")
+            build_optional("svZeroDSolver", build_0d)
 
         # Check for the optional trimesh/libigl boolean backend.
         # (Opt-in install via `SVV_INSTALL_IGL_BACKEND=1`.)

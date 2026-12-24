@@ -10,5 +10,11 @@
       "url": "https://github.com/SimVascular/svZeroDSolver/archive/refs/tags/v3.0.tar.gz",
       "sha256": "048f8e442d328a2955e5214c1d9597e300806eb6f752ab29abc7473aa5428ae9"
     }
+  },
+  "TetGen CLI": {
+    "0.8.3": {
+      "url": "https://github.com/pyvista/tetgen/archive/refs/tags/v0.8.3.tar.gz",
+      "sha256": "7137df16b91e37e940b410d569d9620d7bd6399767d15e1cc82e9f579e07ff9f"
+    }
   }
 }
