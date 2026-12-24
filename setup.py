@@ -22,6 +22,7 @@ import json
 import stat
 import re
 import inspect
+from contextlib import contextmanager
 from pathlib import Path
 import multiprocessing
 from runpy import run_path
@@ -87,42 +88,41 @@ def get_filename_without_ext(abs_path):
     file_name_no_ext = os.path.splitext(base_name)[0]  # e.g. "file"
     return file_name_no_ext
 
-def remove_directory_tree(directory_path):
-    """
-    Removes the directory at `directory_path` along with all its files/subdirectories.
-    """
-    if os.path.exists(directory_path) and os.path.isdir(directory_path):
-        shutil.rmtree(directory_path)
-
 
 class NativeSourceError(RuntimeError):
     """A missing or invalid source pin must stop even an optional build."""
 
 
-def _download_native_source(tool: str, version: str, filename: str, *, url=None) -> None:
-    if os.path.exists(filename):
-        return
+@contextmanager
+def _native_build(tool: str, version: str, filename: str, *, url=None):
+    """Give each build a fresh source tree and private CMake output directories."""
+    if shutil.which("cmake") is None:
+        raise RuntimeError("CMake is not installed or not on the PATH.")
 
-    # Never leave a partial or rejected download for a later build to reuse.
-    with TemporaryDirectory(dir=".") as tmp:
-        archive = Path(tmp) / filename
-        if url is None:
-            helper = Path(__file__).parent / ".github" / "scripts" / "native_sources.py"
-            try:
-                download_source = run_path(str(helper))["download_source"]
-                download_source(tool, version, archive)
-            except (FileNotFoundError, KeyError, ValueError, RuntimeError) as exc:
-                raise NativeSourceError(str(exc)) from None
-        else:
-            urlretrieve(url, archive)
-        archive.replace(filename)
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        archive = Path(filename)
+        try:
+            if not archive.exists():
+                archive = work / filename
+                if url is None:
+                    helper = Path(__file__).parent / ".github" / "scripts" / "native_sources.py"
+                    download_source = run_path(str(helper))["download_source"]
+                    download_source(tool, version, archive)
+                else:
+                    urlretrieve(url, archive)
+            with tarfile.open(archive, "r:gz") as source:
+                _tar_safe_extract(source, work / "src")
+        except (OSError, KeyError, ValueError, RuntimeError, tarfile.TarError) as exc:
+            raise NativeSourceError(str(exc)) from exc
+        yield work
 
 
-def _tar_safe_extract(t: tarfile.TarFile, dest: str) -> None:
+def _tar_safe_extract(t: tarfile.TarFile, dest: Path) -> None:
     """
     Extract tar archive safely and avoid Python 3.14 extractall deprecation warnings.
     """
-    dest_path = Path(dest).resolve()
+    dest_path = dest.resolve()
     for member in t.getmembers():
         member_path = (dest_path / member.name).resolve()
         if not str(member_path).startswith(str(dest_path) + os.sep):
@@ -268,35 +268,14 @@ def pick_visual_studio_generator():
 
 
 def build_mmg(num_cores=None):
-    if num_cores is None:
-        num_cores = os.cpu_count() or 1
+    version = "5.8.0"
+    with _native_build("MMG", version, "mmg.tar.gz") as work:
+        _compile_mmg(work, version, num_cores or os.cpu_count() or 1)
 
-    # Make sure cmake is on PATH
-    if shutil.which("cmake") is None:
-        raise RuntimeError("CMake is not installed or not on the PATH.")
 
-    tarball_path_mmg = "mmg.tar.gz"
-    source_extract_root = "mmg"
-
-    _download_native_source("MMG", "5.8.0", tarball_path_mmg)
-
-    # Extract mmg if not already extracted
-    if not os.path.exists(source_extract_root):
-        print("Extracting mmg...")
-        with tarfile.open(tarball_path_mmg, "r:gz") as t:
-            _tar_safe_extract(t, source_extract_root)
-
-    # Typically the archive extracts into a folder named "mmg-5.8.0" under "mmg/"
-    subdirs = os.listdir(source_extract_root)
-    if not subdirs:
-        raise RuntimeError("No files found after extracting mmg archive.")
-    mmg_subdir = os.path.join(source_extract_root, subdirs[0])
-
-    # Prepare build directory
-    build_dir_mmg = os.path.abspath(os.path.join("bin", "mmg"))
-    if os.path.isdir(build_dir_mmg):
-        shutil.rmtree(build_dir_mmg, ignore_errors=True)
-    os.makedirs(build_dir_mmg, exist_ok=True)
+def _compile_mmg(work, version, num_cores):
+    mmg_subdir = str(work / "src" / f"mmg-{version}")
+    build_dir_mmg = str(work / "build")
 
     # Build up our cmake configure command
     cmake_cmd = ["cmake", "-Wno-dev", "-Wno-deprecated"]
@@ -349,12 +328,11 @@ def build_mmg(num_cores=None):
 
     print("MMG build completed successfully!")
 
-    install_tmp_prefix = os.path.join("svv", "tmp")
-    os.makedirs(install_tmp_prefix, exist_ok=True)
+    install_tmp_prefix = str(work / "install")
     install_cmd = [
         "cmake",
         "--install", build_dir_mmg,
-        "--prefix", os.path.abspath(install_tmp_prefix),
+        "--prefix", install_tmp_prefix,
     ]
 
     # For multi-configuration generators on Windows (like Visual Studio),
@@ -378,13 +356,6 @@ def build_mmg(num_cores=None):
     executables = [exe for exe in executables if get_filename_without_ext(exe) in basenames]
     for exe in executables:
         shutil.copy2(exe, install_prefix)
-    remove_directory_tree(install_tmp_prefix)
-
-    print('Remove Source, Archive, and Build directories')
-    if os.path.isfile(tarball_path_mmg):
-        os.remove(tarball_path_mmg)
-    remove_directory_tree(build_dir_mmg)
-    remove_directory_tree(source_extract_root)
 
 
 def _copy_windows_runtime_dlls(executable_path, destination_dir):
@@ -454,8 +425,8 @@ def _tetgen_expected_filenames(os_dir: str, arch_dir: str) -> list:
     return [name]
 
 
-def _find_tetgen_cli_source_dir(source_extract_root: str) -> str:
-    root = Path(source_extract_root).resolve()
+def _find_tetgen_cli_source_dir(source_extract_root: Path) -> str:
+    root = source_extract_root.resolve()
     candidates = [root]
     if root.is_dir():
         candidates.extend(sorted(path for path in root.iterdir() if path.is_dir()))
@@ -504,7 +475,7 @@ def _patch_tetgen_cli_source(source_dir: str) -> None:
     )
     for old, new in replacements:
         if source.count(new) == 1:
-            continue  # A previous build attempt already applied this patch.
+            continue  # The source already includes this fix.
         if source.count(old) != 1:
             raise RuntimeError(
                 f"Cannot apply TetGen point-location fix to {source_path}: "
@@ -549,38 +520,18 @@ def _write_tetgen_cli_cmakelists(cmake_path: str) -> None:
 
 
 def build_tetgen_cli(num_cores=None):
-    if num_cores is None:
-        num_cores = os.cpu_count() or 1
+    url = os.environ.get("SVV_TETGEN_CLI_URL")
+    with _native_build("TetGen CLI", "0.8.3", "tetgen-cli.tar.gz", url=url) as work:
+        _compile_tetgen_cli(work, num_cores or os.cpu_count() or 1)
 
-    if shutil.which("cmake") is None:
-        raise RuntimeError("CMake is not installed or not on the PATH.")
 
-    tarball_path_tetgen = "tetgen-cli.tar.gz"
-    source_extract_root = os.path.abspath("tetgen-cli-src")
-    build_dir_tetgen = os.path.abspath(os.path.join("bin", "tetgen-cli"))
-    wrapper_dir_tetgen = os.path.abspath(os.path.join("bin", "tetgen-cli-wrapper"))
-
-    _download_native_source(
-        "TetGen CLI", "0.8.3", tarball_path_tetgen, url=os.environ.get("SVV_TETGEN_CLI_URL")
-    )
-
-    try:
-        if not os.path.exists(source_extract_root):
-            os.makedirs(source_extract_root, exist_ok=True)
-            with tarfile.open(tarball_path_tetgen, "r:gz") as t:
-                _tar_safe_extract(t, source_extract_root)
-    except Exception as e:
-        raise RuntimeError("Error extracting TetGen CLI archive.") from e
-
-    tetgen_source_dir = _find_tetgen_cli_source_dir(source_extract_root)
+def _compile_tetgen_cli(work, num_cores):
+    tetgen_source_dir = _find_tetgen_cli_source_dir(work / "src")
     _patch_tetgen_cli_source(tetgen_source_dir)
 
-    if os.path.isdir(build_dir_tetgen):
-        shutil.rmtree(build_dir_tetgen, ignore_errors=True)
-    if os.path.isdir(wrapper_dir_tetgen):
-        shutil.rmtree(wrapper_dir_tetgen, ignore_errors=True)
-    os.makedirs(build_dir_tetgen, exist_ok=True)
-    os.makedirs(wrapper_dir_tetgen, exist_ok=True)
+    build_dir_tetgen = str(work / "build")
+    wrapper_dir_tetgen = str(work / "wrapper")
+    os.mkdir(wrapper_dir_tetgen)
     _write_tetgen_cli_cmakelists(os.path.join(wrapper_dir_tetgen, "CMakeLists.txt"))
 
     os_dir = _tetgen_os_dir()
@@ -647,43 +598,17 @@ def build_tetgen_cli(num_cores=None):
         exe_path.chmod(exe_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
     print(f"TetGen CLI staged at: {exe_path}")
-    print("Remove Source, Archive, and Build directories")
-    if os.path.isfile(tarball_path_tetgen):
-        os.remove(tarball_path_tetgen)
-    remove_directory_tree(build_dir_tetgen)
-    remove_directory_tree(wrapper_dir_tetgen)
-    remove_directory_tree(source_extract_root)
 
 
 def build_0d(num_cores=None):
-    if num_cores is None:
-        num_cores = os.cpu_count() or 1
-
-    # Make sure cmake is on PATH
-    if shutil.which("cmake") is None:
-        raise RuntimeError("CMake is not installed or not on the PATH.")
-
     version = "3.0"
-    tarball_path_0d = "svZeroDSolver.tar.gz"
-    source_path_0d = os.path.abspath("svZeroDSolver")
+    with _native_build("svZeroDSolver", version, "svZeroDSolver.tar.gz") as work:
+        _compile_0d(work, version, num_cores or os.cpu_count() or 1)
 
-    # Build up our cmake configure command
+
+def _compile_0d(work, version, num_cores):
+    build_dir_0d = str(work / "build")
     cmake_cmd = ["cmake", "-Wno-dev", "-Wno-deprecated"]
-
-    _download_native_source("svZeroDSolver", version, tarball_path_0d)
-
-    try:
-        if not os.path.exists(source_path_0d):
-            with tarfile.open(tarball_path_0d, "r:gz") as t:
-                _tar_safe_extract(t, source_path_0d)
-    except Exception as e:
-        raise RuntimeError("Error extracting svZeroDSolver archive.") from e
-
-    build_dir_0d = os.path.abspath("tmp/solver-0d")
-    # Ensure a clean build to avoid FetchContent update errors (e.g., eigen rebase)
-    if os.path.isdir(build_dir_0d):
-        shutil.rmtree(build_dir_0d, ignore_errors=True)
-    os.makedirs(build_dir_0d, exist_ok=True)
 
     # On Windows, pick a Visual Studio generator if possible
     if platform.system().lower().startswith("win"):
@@ -697,7 +622,7 @@ def build_0d(num_cores=None):
     cmake_cmd += [
         "-DCMAKE_BUILD_TYPE=Release",
         "-B", build_dir_0d,
-        "-S", os.path.join(source_path_0d, f"svZeroDSolver-{version}")
+        "-S", str(work / "src" / f"svZeroDSolver-{version}")
     ]
 
     # Run configure step
@@ -734,13 +659,12 @@ def build_0d(num_cores=None):
 
     # Some upstream svZeroDSolver CMake configs don't install `svzerodsolver`.
     # If we didn't find it in the build tree, try install-tree discovery.
-    install_tmp_prefix = os.path.join("svv", "tmp")
     if not any("zerodsolver" in get_filename_without_ext(exe).lower() for exe in executables):
-        os.makedirs(install_tmp_prefix, exist_ok=True)
+        install_tmp_prefix = str(work / "install")
         install_cmd = [
             "cmake",
             "--install", build_dir_0d,
-            "--prefix", os.path.abspath(install_tmp_prefix),
+            "--prefix", install_tmp_prefix,
         ]
 
         # For multi-configuration generators on Windows (like Visual Studio),
@@ -781,12 +705,6 @@ def build_0d(num_cores=None):
     print(f"Staged svZeroDSolver executable: {dst}")
     for dll in copied_dlls:
         print(f"Staged svZeroDSolver runtime DLL: {dll}")
-
-    remove_directory_tree(install_tmp_prefix)
-    if os.path.isfile(tarball_path_0d):
-        os.remove(tarball_path_0d)
-    remove_directory_tree(build_dir_0d)
-    remove_directory_tree(source_path_0d)
 
 
 def install_igl_backend():
