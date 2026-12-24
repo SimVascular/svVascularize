@@ -299,11 +299,20 @@ def _grid_axes(points, resolution, padding, spacing):
             for lo, hi, n in zip(lower - margin, upper + margin, intervals)]
 
 
+def _sample_grid(function, axes, mask=None):
+    """Build temporary query points in VTK order, with x varying fastest."""
+    x, y, z = axes
+    coords = np.broadcast_arrays(x, y[:, None], z[:, None, None])
+    if mask is not None:
+        coords = [c[mask.T] for c in coords]
+    points = np.stack(coords, axis=-1).reshape(-1, 3)
+    return np.asarray(function(points)).ravel()
+
+
 def _contour_grid(function, axes, value):
     """Extend intersected faces by whole cells, sampling only the new points."""
-    mesh = pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij"))
-    # VTK numbers points with x varying fastest.
-    values = np.asarray(function(mesh.points)).reshape(mesh.dimensions, order="F")
+    spacing = [(x[-1] - x[0]) / (len(x) - 1) for x in axes]
+    values = _sample_grid(function, axes).reshape(tuple(map(len, axes)), order="F")
     max_expansions = 3
     for attempt in range(max_expansions + 1):
         padding = []
@@ -322,12 +331,11 @@ def _contour_grid(function, axes, value):
         # Odd reflection continues a uniformly spaced axis without moving its points.
         axes = [np.pad(x, pad, mode="reflect", reflect_type="odd")
                 for x, pad in zip(axes, padding)]
-        mesh = pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij"))
         added = np.pad(np.zeros(values.shape, dtype=bool), padding, constant_values=True)
-        values = np.pad(values, padding, mode="empty").ravel(order="F")
-        mask = added.ravel(order="F")
-        values[mask] = np.asarray(function(mesh.points[mask])).ravel()
-        values = values.reshape(mesh.dimensions, order="F")
+        values = np.pad(values, padding, mode="empty")
+        values.T[added.T] = _sample_grid(function, axes, added)
+
+    mesh = pv.ImageData(dimensions=values.shape, origin=[x[0] for x in axes], spacing=spacing)
     mesh.point_data["values"] = values.ravel(order="F")
     return mesh
 
