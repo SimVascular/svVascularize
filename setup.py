@@ -95,6 +95,10 @@ def remove_directory_tree(directory_path):
         shutil.rmtree(directory_path)
 
 
+class NativeSourceError(RuntimeError):
+    """A missing or invalid source pin must stop even an optional build."""
+
+
 def _download_native_source(tool: str, version: str, filename: str, *, url=None) -> None:
     if os.path.exists(filename):
         return
@@ -104,8 +108,11 @@ def _download_native_source(tool: str, version: str, filename: str, *, url=None)
         archive = Path(tmp) / filename
         if url is None:
             helper = Path(__file__).parent / ".github" / "scripts" / "native_sources.py"
-            download_source = run_path(str(helper))["download_source"]
-            download_source(tool, version, archive)
+            try:
+                download_source = run_path(str(helper))["download_source"]
+                download_source(tool, version, archive)
+            except (FileNotFoundError, KeyError, ValueError, RuntimeError) as exc:
+                raise NativeSourceError(str(exc)) from None
         else:
             urlretrieve(url, archive)
         archive.replace(filename)
@@ -882,20 +889,22 @@ class DownloadAndBuildExt(build_ext):
                 selected.append("svZeroDSolver")
             print("Building native binaries:", " + ".join(selected))
 
-        if build_mmg_flag:
+        def build_optional(name, build):
             try:
-                build_mmg(num_cores=num_cores)
-            except Exception as e:
-                print(f"Warning: MMG build failed ({e}). Continuing without building MMG.")
+                build(num_cores=num_cores)
+            except NativeSourceError:
+                raise
+            except Exception as exc:
+                print(f"Warning: {name} build failed ({exc}). Continuing without building {name}.")
+
+        if build_mmg_flag:
+            build_optional("MMG", build_mmg)
 
         if build_tetgen_cli_flag:
             build_tetgen_cli(num_cores=self.parallel or num_cores)
 
         if build_0d_flag:
-            try:
-                build_0d(num_cores=num_cores)
-            except Exception as e:
-                print(f"Warning: svZeroDSolver build failed ({e}). Continuing without building solver.")
+            build_optional("svZeroDSolver", build_0d)
 
         # Check for the optional trimesh/libigl boolean backend.
         # (Opt-in install via `SVV_INSTALL_IGL_BACKEND=1`.)
