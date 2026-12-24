@@ -781,6 +781,7 @@ class Domain(object):
 
         In 3D, padding defaults to 10% of each axis span on each side.
         Pass a physical spacing (scalar or one per axis) to override resolution.
+        The returned 3D grid stores the field in ``pv.ImageData`` under ``point_data["values"]``.
         """
         self._check_mesh_dimension()
         if self.d == 2 and (padding is not None or spacing is not None):
