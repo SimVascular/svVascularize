@@ -9,7 +9,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 from typing import Optional
-from urllib.request import urlretrieve
+
+from native_sources import download_source
 
 
 SOLVER_0D_VERSION_DEFAULT = "3.0"
@@ -90,8 +91,6 @@ def build_solver_0d(*, version: str, os_name: str, arch: str, out_dir: Path, job
     arch = _norm_arch(arch)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    url = f"https://github.com/SimVascular/svZeroDSolver/archive/refs/tags/v{version}.tar.gz"
-
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         tar_path = tmp / "svZeroDSolver.tar.gz"
@@ -100,8 +99,7 @@ def build_solver_0d(*, version: str, os_name: str, arch: str, out_dir: Path, job
         src_root.mkdir(parents=True, exist_ok=True)
         build_dir.mkdir(parents=True, exist_ok=True)
 
-        print(f"Downloading svZeroDSolver v{version}...", flush=True)
-        urlretrieve(url, tar_path)  # nosec - trusted upstream in CI/release flows
+        download_source("svZeroDSolver", version, tar_path)
 
         print("Extracting svZeroDSolver...", flush=True)
         with tarfile.open(tar_path, "r:gz") as t:
