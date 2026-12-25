@@ -93,6 +93,8 @@ for unpatched advisories.
 2. In the PR, link the upstream release, list both full SHAs and explain the change.
 3. Before merging, have a second reviewer verify the repository and new SHA.
    Confirm `build-only` passes for both `svv` and `svv-accelerated`, including `validate`.
+4. For App PRs, use **Rebase and merge** or **Create a merge commit** to preserve
+   the unlinked Git author. Squashing can credit the App.
 
 ## Update a native tool
 

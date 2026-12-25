@@ -77,6 +77,8 @@ Update to [{tag}](https://github.com/{repo}/releases/tag/{tag}).
 - [ ] Confirm `build-only` and `validate` pass for `svv` and `svv-accelerated`.
 - [ ] Independently verify the upstream repository, release and commit before merging.
 
+Use **Rebase and merge** or **Create a merge commit**. Squashing can credit the App.
+
 ## Code of Conduct & Contributing Guidelines
 
 - [ ] Follow the [Code of Conduct](https://github.com/SimVascular/.github/blob/main/CODE_OF_CONDUCT.md) and [Contributing Guidelines](https://github.com/SimVascular/.github/blob/main/CONTRIBUTING.md).
