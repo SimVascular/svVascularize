@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       destination:
-        description: "Upload destination"
+        description: "Release mode"
         type: choice
         required: true
         default: testpypi
-        options: [build-only, testpypi, pypi]
+        options: [build-only, check-release-app, testpypi, pypi]
       version_bump:
         description: "Version increment for uploads"
         type: choice
@@ -73,13 +73,15 @@ jobs:
           fi
           case "$DESTINATION" in
             build-only) ;;
-            testpypi|pypi)
+            check-release-app|testpypi|pypi)
               if [[ "$GITHUB_REPOSITORY" != "SimVascular/svVascularize" ||
                     "$DEFAULT_BRANCH" != main || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
-                echo "::error::Upload from the main branch of SimVascular/svVascularize."
+                echo "::error::Run this mode from the main branch of SimVascular/svVascularize."
                 exit 1
               fi
-              version=$(python .github/scripts/release_version.py next --bump "$VERSION_BUMP")
+              if [[ "$DESTINATION" != check-release-app ]]; then
+                version=$(python .github/scripts/release_version.py next --bump "$VERSION_BUMP")
+              fi
               ;;
             *) echo "::error::Unknown destination."; exit 1 ;;
           esac
@@ -121,13 +123,14 @@ jobs:
               exit 1
             fi
           }
-          check_environment "$DESTINATION"
-          if [[ "$DESTINATION" == pypi ]]; then
-            check_environment release
-          fi
+          case "$DESTINATION" in
+            check-release-app) check_environment release ;;
+            testpypi) check_environment testpypi ;;
+            pypi) check_environment pypi; check_environment release ;;
+          esac
 
       - name: Check version availability before building
-        if: steps.plan.outputs.destination != 'build-only'
+        if: steps.plan.outputs.destination == 'testpypi' || steps.plan.outputs.destination == 'pypi'
         env:
           DESTINATION: ${{ steps.plan.outputs.destination }}
           RELEASE_VERSION: ${{ steps.plan.outputs.release_version }}
@@ -136,6 +139,7 @@ jobs:
           --index "$DESTINATION" --version "$RELEASE_VERSION"
 
   build_wheels:
+    if: needs.prepare_release.outputs.destination != 'check-release-app'
     needs: prepare_release
     runs-on: ${{ matrix.platform.runner }}
     defaults:
@@ -230,6 +234,7 @@ jobs:
           if-no-files-found: error
 
   build_sdist:
+    if: needs.prepare_release.outputs.destination != 'check-release-app'
     needs: prepare_release
     runs-on: ubuntu-latest
     steps:
@@ -281,11 +286,15 @@ jobs:
           if-no-files-found: error
 
   check_release_app:
-    if: github.event_name == 'workflow_dispatch' && needs.prepare_release.outputs.destination == 'pypi'
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (needs.prepare_release.outputs.destination == 'pypi' ||
+       needs.prepare_release.outputs.destination == 'check-release-app')
     needs: prepare_release
     runs-on: ubuntu-latest
     environment: release
-    permissions: {}
+    permissions:
+      id-token: write
     steps:
       - &release-app-token
         name: Create a release token for this repository
@@ -293,7 +302,6 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
 
       - name: Confirm the token can access only this repository
@@ -394,6 +402,9 @@ jobs:
     needs: [prepare_release, validate, verify_upload]
     runs-on: ubuntu-latest
     environment: release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
