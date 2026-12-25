@@ -1,84 +1,165 @@
 """Check external actions used by the PyPI workflow."""
 
 import argparse
+import json
+import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import yaml
 
 
 WORKFLOW = Path(".github/workflows/pypi.yml")
-PIN = re.compile(r"([\w.-]+/[\w.-]+)(?:/[^@\s]+)?@([0-9a-fA-F]{40})")
-VERSION = re.compile(r"v?\d+\.\d+\.\d+")
+ACTION = re.compile(r"([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)(?:/[^@\s]+)?@([^@\s]+)")
+SHA = re.compile(r"[0-9a-fA-F]{40}")
+VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 
 
-def action_pins() -> set[tuple[str, str]]:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+def action_pins(text: str, *, strict: bool = True) -> set[tuple[str, str]]:
     pins = set()
-    for name, job in workflow["jobs"].items():
+    for name, job in yaml.safe_load(text)["jobs"].items():
         for entry in [job, *job.get("steps", [])]:
             ref = entry.get("uses")
             if ref is None or ref.startswith("./"):
                 continue
-            match = PIN.fullmatch(ref)
-            if not match:
+            match = ACTION.fullmatch(ref)
+            if not match or (strict and not SHA.fullmatch(match[2])):
                 raise SystemExit(f"{WORKFLOW} ({name}): pin {ref!r} to a full commit SHA")
-            pins.add((match[1], match[2].lower()))
+            repo, revision = match.groups()
+            pins.add((repo, revision.lower() if SHA.fullmatch(revision) else revision))
     return pins
 
 
 def api(endpoint: str, query: str) -> list[str]:
     command = ["gh", "api", endpoint, "--paginate", "--jq", query]
-    return subprocess.check_output(command, text=True).splitlines()
+    for attempt in range(3):
+        try:
+            return subprocess.check_output(command, text=True, timeout=60).splitlines()
+        except subprocess.SubprocessError:
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
 
 
-def review_pin(repo: str, sha: str, mode: str) -> str:
-    # Advisory ranges use versions. Resolve the pinned commit against upstream
-    # tags, including annotated tags, independently of the workflow comments.
+def advisories(repo: str, tag: str) -> dict[str, str]:
+    package = f"{repo}@{tag.removeprefix('v')}"
+    endpoint = f"advisories?ecosystem=actions&affects={package}&is_withdrawn=false"
+    query = (
+        f'.[] | [.ghsa_id, (.vulnerabilities[] | select(.package.name == "{repo}") '
+        '| .first_patched_version // "")] | @tsv'
+    )
+    alerts = {}
+    for kind in ("reviewed", "unreviewed", "malware"):
+        for row in api(f"{endpoint}&type={kind}", query):
+            identifier, _, patched = row.partition("\t")
+            alerts[identifier] = patched
+    return alerts
+
+
+def previous_pin(repo: str, versions: dict[str, str]) -> str | None:
+    """Recover only an unambiguous, previously committed release of this action."""
+    history = subprocess.check_output(["git", "log", "--format=%H", "--", WORKFLOW], text=True)
+    for commit in history.splitlines()[1:]:
+        text = subprocess.check_output(["git", "show", f"{commit}:{WORKFLOW}"], text=True)
+        pins = {ref for owner, ref in action_pins(text, strict=False) if owner == repo}
+        if len(pins) == 1 and pins <= versions.keys():
+            return versions[pins.pop()]
+    return None
+
+
+def release(repo: str, tag: str, sha: str) -> bool:
+    """Require a published stable release and a verified commit at the same tag."""
+    published = api(
+        f"repos/{repo}/releases/tags/{tag}", "select(.draft or .prerelease | not) | .tag_name"
+    )
+    return published == [tag] and api(
+        f"repos/{repo}/commits/{tag}", "select(.commit.verification.verified) | .sha"
+    ) == [sha]
+
+
+def review_pin(repo: str, ref: str, mode: str) -> dict | None:
     rows = api(f"repos/{repo}/tags?per_page=100", ".[] | [.name, .commit.sha] | @tsv")
     tags = dict(row.split("\t") for row in rows)
-    version = next(
-        (tag for tag, commit in tags.items() if commit == sha and VERSION.fullmatch(tag)), None
-    )
-    if not version:
-        return f"No upstream release tag matches `{repo}@{sha}`."
-
-    package = f"{repo}@{version.removeprefix('v')}"
-    endpoint = f"advisories?ecosystem=actions&affects={package}&is_withdrawn=false"
-    alerts = []
-    for kind in ("reviewed", "unreviewed", "malware"):
-        alerts.extend(api(f"{endpoint}&type={kind}", ".[].html_url"))
-    if mode == "advisories" and not alerts:
-        return ""
+    versions = {sha: tag for tag, sha in tags.items() if VERSION.fullmatch(tag)}
+    current = versions.get(ref)
+    alerts = advisories(repo, current) if current else {}
+    if current and not alerts and mode == "advisories":
+        return None
 
     (latest,) = api(f"repos/{repo}/releases/latest", ".tag_name")
-    if tags[latest] == sha and not alerts:
-        return ""
-    reason = ", ".join(alerts) or "New release"
-    release = f"[{latest}](https://github.com/{repo}/releases/tag/{latest})"
-    return f"{reason} — `{repo}@{sha}` ({version}), latest {release} at `{tags[latest]}`."
+    if current and not alerts and tags[latest] == ref:
+        return None
+
+    if alerts:
+        reason = ", ".join(f"https://github.com/advisories/{key}" for key in alerts)
+    elif current:
+        reason = "New release"
+    else:
+        reason = "No upstream release tag matches this pin" if SHA.fullmatch(ref) else "Floating reference"
+    finding = dict(repo=repo, ref=ref, version=current, reason=reason, alerts=list(alerts))
+    candidates = []
+    if not current:
+        candidates.append(previous_pin(repo, versions))
+    candidates.append(latest)
+    candidates.extend(tag for tag in tags if tag.removeprefix("v") in alerts.values())
+    for tag in dict.fromkeys(candidates):
+        if not tag or not VERSION.fullmatch(tag):
+            continue
+        sha = tags[tag]
+        if sha == ref or not SHA.fullmatch(sha):
+            continue
+        if current and version_number(tag) <= version_number(current):
+            continue
+        if not advisories(repo, tag) and release(repo, tag, sha):
+            finding.update(tag=tag, sha=sha)
+            break
+    return finding
+
+
+def version_number(tag: str) -> tuple[int, ...]:
+    return tuple(map(int, VERSION.fullmatch(tag).groups()))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review", choices=("advisories", "updates"))
     args = parser.parse_args()
-    pins = action_pins()
+    pins = action_pins(WORKFLOW.read_text(encoding="utf-8"), strict=not args.review)
     print(f"Checked {len(pins)} distinct external action pins in {WORKFLOW}.")
     if not args.review:
         return
 
     findings = []
-    for repo, sha in sorted(pins):
+    updates = []
+    issues = []
+    for repo, ref in sorted(pins):
         try:
-            finding = review_pin(repo, sha, args.review)
-        except (subprocess.CalledProcessError, KeyError) as exc:
-            finding = f"Could not check `{repo}@{sha}` ({exc})."
-        if finding:
-            findings.append(f"- {finding}")
+            finding = review_pin(repo, ref, args.review)
+        except (subprocess.SubprocessError, KeyError, ValueError) as exc:
+            findings.append(f"- Could not check `{repo}@{ref}` ({exc}).")
+            continue
+        if not finding:
+            continue
+        line = f"- {finding['reason']} — `{repo}@{ref}`"
+        if "sha" in finding:
+            tag = finding["tag"]
+            line += f" → [{tag}](https://github.com/{repo}/releases/tag/{tag}) at `{finding['sha']}`."
+            updates.append(finding)
+        else:
+            line += " — no verified replacement."
+            if finding["alerts"]:
+                issues.append(finding)
+        findings.append(line)
+
     if findings:
         print("\n### Action pins to review\n", *findings, sep="\n")
+        if "GITHUB_OUTPUT" in os.environ:
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                for name, items in (("updates", updates), ("issues", issues)):
+                    if items:
+                        print(f"{name}={json.dumps(items)}", file=output)
         raise SystemExit(1)
 
 
