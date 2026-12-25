@@ -1,12 +1,13 @@
 # Releasing svVascularize
 
 Open **Actions → Build and publish Python packages → Run workflow** in
-`SimVascular/svVascularize`. Select `main` for an upload. The workflow builds
-`svv` and `svv-accelerated` from the same commit with the same version.
+`SimVascular/svVascularize`. Select `main` to check the release App or upload
+packages. Both packages use the same source commit and version.
 
-| Destination | Version | Result |
+| Release mode | Version | Result |
 | --- | --- | --- |
 | `build-only` | Checked-in version | Validate and save the distributions on GitHub Actions. |
+| `check-release-app` | Unchanged | Verify the release App's access without building or publishing packages. |
 | `testpypi` (default) | Next version | Upload both packages to TestPyPI. Leave Git unchanged. |
 | `pypi` | Next version | Upload both packages to PyPI and verify them before recording the version, tag and GitHub release. |
 
@@ -44,25 +45,29 @@ Use owner `SimVascular`, repository `svVascularize` and workflow filename
 | PyPI | [svv](https://pypi.org/project/svv/) and [svv-accelerated](https://pypi.org/project/svv-accelerated/) | `pypi` |
 
 Check both registrations before uploading to an index. A missing registration
-can leave a partial release. Only the `publish` job receives `id-token: write`.
-It exchanges the GitHub identity for short-lived credentials and has no
-repository write access. The workflow needs no package index secrets.
+can leave a partial release. The `publish` job uses OIDC in the selected
+index environment and has no repository write access. The two jobs that
+authenticate as the release App use OIDC in the separate `release` environment.
 
 ## Configure release recording
 
-Before the first production upload, create a dedicated GitHub App with
-**Contents: Read and write** as its only requested permission. Disable webhooks
-and install it only on `SimVascular/svVascularize`.
+1. Register `svv-release` as a private GitHub App owned by `SimVascular`.
+   Request only **Contents: Read and write**, disable webhooks and install
+   it only on `SimVascular/svVascularize`.
+2. Restrict the `release` environment to the `main` branch and set its
+   `RELEASE_APP_CLIENT_ID` variable to the App's client ID. No private key is needed.
+3. In **Credentials → Workload federation**, [create a policy](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
+   for `.github/workflows/pypi.yml` in `SimVascular/svVascularize` on `main`.
+   Select only `workflow_dispatch`. Set `environment_node_id` to the output of
+   `gh api repos/SimVascular/svVascularize/environments/release --jq .node_id`.
+4. Select **Release mode → check-release-app** on `main`. Confirm
+   `check_release_app` succeeds and the build, upload and recording jobs are
+   skipped. The default mode uploads to TestPyPI.
 
-Create a `release` environment with the same `main` branch restriction as
-`pypi`. Set its `RELEASE_APP_CLIENT_ID` variable to the App's client ID and
-its `RELEASE_APP_PRIVATE_KEY` secret to the full PEM private key. Keep the key
-in this environment only.
-
-Before uploading to PyPI, `check_release_app` requests write access and checks
-the token's repository scope. After `verify_upload` succeeds, `github_release`
-requests a fresh token to push the version and tag and publish the release.
-Builds, package uploads and TestPyPI runs never receive the App key.
+The check requests a short-lived token with Contents write access and verifies
+its repository scope. Production repeats this check before upload. Once
+`verify_upload` succeeds, `github_release` requests a fresh token to push the
+version and tag and publish the release.
 
 To prepare branch protection, set `RELEASE_APP_ID` to the numeric App ID and run
 `jq -nc --argjson app_id "$RELEASE_APP_ID" -f .github/rulesets/main.jq`.
