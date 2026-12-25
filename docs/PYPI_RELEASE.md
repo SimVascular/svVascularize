@@ -82,9 +82,15 @@ that the version push will succeed.
    new App's client ID. Keep the release recording App separate.
 3. In the App's **Workload federation** settings, [create a policy](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
    for `SimVascular/svVascularize`, workflow `.github/workflows/release-actions.yml`,
-   branch `main` and only the `schedule` event. Require the additional claim
-   `environment` to equal `release-security`. This lets the proposal job
-   obtain a short-lived installation token without storing a private key.
+   branch `main` and only the `schedule` event.
+4. Under **Additional claims**, choose **+ Claim** → `environment_node_id`.
+   Paste the value returned by the following command and click **Create policy**.
+
+   ```bash
+   gh api repos/SimVascular/svVascularize/environments/release-security --jq .node_id
+   ```
+
+   If you recreate the environment, update this claim with its new node ID.
 
 ## Update a release action
 
