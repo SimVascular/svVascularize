@@ -6,6 +6,7 @@ on:
       - .github/workflows/pypi.yml
       - .github/workflows/release-actions.yml
       - .github/scripts/release_actions.py
+      - .github/scripts/release_action_update.py
   schedule:
     - cron: "17 6 * * *" # Check advisories daily.
     - cron: "43 6 1 * *" # Check for new releases monthly.
@@ -17,10 +18,15 @@ jobs:
   check:
     if: github.event_name == 'pull_request' || github.repository == 'SimVascular/svVascularize'
     runs-on: ubuntu-latest
+    outputs:
+      updates: ${{ steps.review.outputs.updates }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Only the scheduled checker needs history to recover a previous pin.
+          fetch-depth: ${{ github.event_name == 'schedule' && github.job == 'check' && '0' || '1' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -29,9 +35,45 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python .github/scripts/release_actions.py
       - name: Review upstream releases and advisories
+        id: review
         if: github.event_name == 'schedule'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEW: ${{ github.event.schedule == '43 6 1 * *' && 'updates' || 'advisories' }}
         run: python .github/scripts/release_actions.py --review "$REVIEW" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  propose:
+    needs: check
+    # Findings fail the check. Only act on its verified proposals from main.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+          github.repository == 'SimVascular/svVascularize' && github.ref == 'refs/heads/main' &&
+          needs.check.outputs.updates != '' }}
+    runs-on: ubuntu-latest
+    environment: release-security
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        update: ${{ fromJSON(needs.check.outputs.updates) }}
+    concurrency: release-action-${{ matrix.update.repo }}
+    steps:
+      - *checkout
+      - name: Authenticate the security App for this repository
+        id: security
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.SECURITY_APP_CLIENT_ID }}
+          permission-contents: write
+          permission-workflows: write
+          permission-pull-requests: write
+      - name: Propose the verified pin for review
+        env:
+          GH_TOKEN: ${{ steps.security.outputs.token }}
+          APP_SLUG: ${{ steps.security.outputs.app-slug }}
+          UPDATE: ${{ toJSON(matrix.update) }}
+        shell: bash
+        run: python3 -I .github/scripts/release_action_update.py | tee -a "$GITHUB_STEP_SUMMARY"
