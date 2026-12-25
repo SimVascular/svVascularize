@@ -144,6 +144,32 @@ def propose(update: dict) -> str:
     return pr["html_url"]
 
 
+def track_advisories(findings: list[dict]) -> None:
+    """Keep one open issue per affected action and advisory without a verified fix."""
+    existing = {}
+    page = 1
+    while True:
+        issues = api(f"issues?creator=github-actions%5Bbot%5D&state=open&per_page=100&page={page}")
+        existing.update({issue["title"]: issue["html_url"] for issue in issues})
+        if len(issues) < 100:
+            break
+        page += 1
+
+    for finding in findings:
+        repo, ref = finding["repo"], finding["ref"]
+        for advisory in finding["alerts"]:
+            title = f"Review {advisory} for {repo}"
+            if title not in existing:
+                body = (
+                    f"https://github.com/advisories/{advisory} affects `{repo}@{ref}` "
+                    f"({finding['version']}) in `pypi.yml`. No verified replacement was found.\n\n"
+                    "Review the upstream guidance and decide whether to pause releases or "
+                    "replace the action. Close this issue once the affected pin is removed."
+                )
+                existing[title] = api("issues", "POST", title=title, body=body)["html_url"]
+            print(existing[title])
+
+
 if __name__ == "__main__":
     if (
         os.environ["GITHUB_REPOSITORY"] != REPOSITORY
@@ -151,4 +177,7 @@ if __name__ == "__main__":
         or os.environ["GITHUB_EVENT_NAME"] != "schedule"
     ):
         raise SystemExit("Only scheduled reviews on main may propose updates")
-    print(propose(json.loads(os.environ["UPDATE"])))
+    if "ISSUES" in os.environ:
+        track_advisories(json.loads(os.environ["ISSUES"]))
+    else:
+        print(propose(json.loads(os.environ["UPDATE"])))

@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       updates: ${{ steps.review.outputs.updates }}
+      issues: ${{ steps.review.outputs.issues }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,5 +76,25 @@ jobs:
           GH_TOKEN: ${{ steps.security.outputs.token }}
           APP_SLUG: ${{ steps.security.outputs.app-slug }}
           UPDATE: ${{ toJSON(matrix.update) }}
+        shell: bash
+        run: python3 -I .github/scripts/release_action_update.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  track:
+    needs: check
+    if: >-
+      ${{ !cancelled() && github.event_name == 'schedule' &&
+          github.repository == 'SimVascular/svVascularize' && github.ref == 'refs/heads/main' &&
+          needs.check.outputs.issues != '' }}
+    runs-on: ubuntu-latest
+    concurrency: release-action-advisories
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - *checkout
+      - name: Track advisories without a verified fix
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUES: ${{ needs.check.outputs.issues }}
         shell: bash
         run: python3 -I .github/scripts/release_action_update.py | tee -a "$GITHUB_STEP_SUMMARY"
