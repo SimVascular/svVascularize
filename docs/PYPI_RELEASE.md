@@ -71,6 +71,31 @@ confirm the `Smoke tests` result on passing and failing pull requests and
 check the App's bypass permissions. A valid token alone does not guarantee
 that the version push will succeed.
 
+## Configure the security App
+
+1. Install the private `svv-release-security` App only on `SimVascular/svVascularize`.
+   Grant write access to **Contents**, **Workflows** and **Pull requests**.
+   Keep webhooks and branch protection bypasses disabled.
+2. Restrict the `release-security` environment to `main` and set its
+   `SECURITY_APP_CLIENT_ID` variable to the App's client ID.
+3. In **Workload federation**, trust only `schedule` runs of
+   `.github/workflows/release-actions.yml` on this repository's `main` branch.
+   Set `environment_node_id` to the output of
+   `gh api repos/SimVascular/svVascularize/environments/release-security --jq .node_id`.
+
+## Update a release action
+
+[Scheduled checks](../.github/workflows/release-actions.yml) review advisories
+daily and releases monthly. They open PRs for verified updates and issues
+for unpatched advisories.
+
+1. Update each matching SHA and version comment in `pypi.yml` and `release-actions.yml`.
+2. In the PR, link the upstream release, list both full SHAs and explain the change.
+3. Before merging, have a second reviewer verify the repository and new SHA.
+   Confirm `build-only` passes for both `svv` and `svv-accelerated`, including `validate`.
+4. For App PRs, use **Rebase and merge** or **Create a merge commit** to preserve
+   the unlinked Git author. Squashing can credit the App.
+
 ## Update a native tool
 
 CI and `setup.py` verify MMG, svZeroDSolver and TetGen CLI archives against
