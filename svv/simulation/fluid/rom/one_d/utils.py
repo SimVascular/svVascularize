@@ -91,7 +91,7 @@ def read_surface(file_name, file_format="vtp", datatype=None):
     elif file_format == "vti":
         reader = vtkXMLImageDataReader()
     elif file_format == "np" and datatype == "vtkIdList":
-        result = np.load(filename).astype(np.int)
+        result = np.load(filename).astype(int)
         id_list = vtkIdList()
         id_list.SetNumberOfIds(result.shape[0])
         for i in range(result.shape[0]):

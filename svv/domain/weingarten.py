@@ -3,6 +3,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy import spatial
 from tqdm import tqdm
+import matplotlib
 import matplotlib.pyplot as plt
 from mpl_toolkits import mplot3d
 from matplotlib import cm
@@ -147,7 +148,7 @@ def show_gaussian_curvature(points):
     guassian_curvature, idx, KDT = estimate_gaussian_curvature(points)
     fig = plt.figure()
     ax = fig.add_subplot(projection='3d')
-    coolwarm = cm.get_cmap('coolwarm', 1000)
+    coolwarm = matplotlib.colormaps['coolwarm'].resampled(1000)
     gc_min = min(guassian_curvature)
     gc_max = max(guassian_curvature)
     colors = coolwarm(guassian_curvature)
