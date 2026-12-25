@@ -11,9 +11,11 @@ from pathlib import Path
 
 REPOSITORY = "SimVascular/svVascularize"
 WORKFLOWS = (".github/workflows/pypi.yml", ".github/workflows/release-actions.yml")
-COMMIT = """
-mutation($input: CreateCommitOnBranchInput!) {
-  createCommitOnBranch(input: $input) { commit { oid } }
+# Keep automated changes visible in Git without linking them to a contributor account.
+AUTOMATION = {"name": "svVascularize automation", "email": "release-actions@svvascularize.invalid"}
+UPDATE_REF = """
+mutation($input: UpdateRefsInput!) {
+  updateRefs(input: $input) { clientMutationId }
 }
 """
 
@@ -81,19 +83,28 @@ Update to [{tag}](https://github.com/{repo}/releases/tag/{tag}).
 """
 
 
-def commit_files(branch: str, head: str, title: str, files: dict[str, str]) -> None:
-    additions = [
-        {"path": path, "contents": base64.b64encode(text.encode()).decode()}
+def is_automation_commit(commit: dict) -> bool:
+    return all(
+        commit[role] is None and AUTOMATION.items() <= (commit["commit"][role] or {}).items()
+        for role in ("author", "committer")
+    )
+
+
+def create_commit(parent: str, title: str, files: dict[str, str]) -> str:
+    base = api(f"git/commits/{parent}")["tree"]["sha"]
+    entries = [
+        {"path": path, "mode": "100644", "type": "blob", "content": text}
         for path, text in files.items()
     ]
-    # GitHub rejects the entire change if the branch moved during the review.
-    change = {
-        "branch": {"repositoryNameWithOwner": REPOSITORY, "branchName": branch},
-        "expectedHeadOid": head,
-        "message": {"headline": title},
-        "fileChanges": {"additions": additions},
-    }
-    api("graphql", "POST", query=COMMIT, variables={"input": change})
+    tree = api("git/trees", "POST", base_tree=base, tree=entries)
+    commit = api(
+        "git/commits", "POST", message=title, tree=tree["sha"], parents=[parent],
+        author=AUTOMATION, committer=AUTOMATION,
+    )
+    sha = commit["sha"]
+    if not is_automation_commit(api(f"commits/{sha}")):
+        raise SystemExit("Unexpected contributor attribution on the generated commit")
+    return sha
 
 
 def propose(update: dict) -> str:
@@ -116,18 +127,14 @@ def propose(update: dict) -> str:
     if pr and (pr["user"]["login"] != bot or pr["state"] != "open"):
         raise SystemExit(f"Review the existing pull request at {pr['html_url']}")
 
+    ref_name = f"refs/heads/{branch}"
     refs = api(f"git/matching-refs/heads/{branch}")
-    head = next(
-        (item["object"]["sha"] for item in refs if item["ref"] == f"refs/heads/{branch}"), None
-    )
-    if not head:
-        api("git/refs", "POST", ref=f"refs/heads/{branch}", sha=source)
-        head = source
-    elif head != source:
+    head = next((item["object"]["sha"] for item in refs if item["ref"] == ref_name), None)
+    if head and head != source:
         diff = api(f"compare/{source}...{head}")
         commits = diff["commits"]
-        if not commits or len(commits) != diff["total_commits"] or any(
-            (commit["author"] or {}).get("login") != bot for commit in commits
+        if not commits or len(commits) != diff["total_commits"] or not all(
+            is_automation_commit(commit) for commit in commits
         ):
             raise SystemExit(f"Refusing to replace manual edits on {branch}")
         for path in list(files):
@@ -135,7 +142,11 @@ def propose(update: dict) -> str:
             if base64.b64decode(previous["content"]) == files[path].encode():
                 del files[path]
     if files:
-        commit_files(branch, head, title, files)
+        sha = create_commit(head or source, title, files)
+        # All zeroes require a new branch. Otherwise the reviewed head must still match.
+        ref = {"name": ref_name, "beforeOid": head or "0" * 40, "afterOid": sha, "force": False}
+        change = {"repositoryId": installation["repositories"][0]["node_id"], "refUpdates": [ref]}
+        api("graphql", "POST", query=UPDATE_REF, variables={"input": change})
 
     if not pr:
         pr = api("pulls", "POST", base="main", head=branch, title=title, body=body)
