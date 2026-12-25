@@ -17,19 +17,36 @@ SHA = re.compile(r"[0-9a-fA-F]{40}")
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 
 
-def action_pins(text: str, *, strict: bool = True) -> set[tuple[str, str]]:
-    pins = set()
-    for name, job in yaml.safe_load(text)["jobs"].items():
+def external_actions(workflow: dict, *, strict: bool = False):
+    for name, job in workflow["jobs"].items():
         for entry in [job, *job.get("steps", [])]:
             ref = entry.get("uses")
             if ref is None or ref.startswith("./"):
                 continue
             match = ACTION.fullmatch(ref)
             if not match or (strict and not SHA.fullmatch(match[2])):
-                raise SystemExit(f"{WORKFLOW} ({name}): pin {ref!r} to a full commit SHA")
+                raise ValueError(f"{WORKFLOW} ({name}): pin {ref!r} to a full commit SHA")
             repo, revision = match.groups()
-            pins.add((repo, revision.lower() if SHA.fullmatch(revision) else revision))
-    return pins
+            yield entry, repo, revision.lower() if SHA.fullmatch(revision) else revision
+
+
+def action_pins(text: str, *, strict: bool = True) -> set[tuple[str, str]]:
+    return {(repo, ref) for _, repo, ref in external_actions(yaml.safe_load(text), strict=strict)}
+
+
+def verify_edits(update: dict) -> None:
+    """Check the textual patch against the intended change to the parsed workflows."""
+    from release_action_update import WORKFLOWS, updated_files
+
+    edits = updated_files(update)
+    for path in WORKFLOWS:
+        text = Path(path).read_text(encoding="utf-8")
+        expected = yaml.safe_load(text)
+        for entry, repo, ref in external_actions(expected):
+            if repo == update["repo"] and ref == update["ref"]:
+                entry["uses"] = entry["uses"].rsplit("@", 1)[0] + "@" + update["sha"]
+        if yaml.safe_load(edits.get(path, text)) != expected:
+            raise ValueError(f"Could not isolate the action change in {path}")
 
 
 def api(endpoint: str, query: str) -> list[str]:
@@ -63,7 +80,10 @@ def previous_pin(repo: str, versions: dict[str, str]) -> str | None:
     history = subprocess.check_output(["git", "log", "--format=%H", "--", WORKFLOW], text=True)
     for commit in history.splitlines()[1:]:
         text = subprocess.check_output(["git", "show", f"{commit}:{WORKFLOW}"], text=True)
-        pins = {ref for owner, ref in action_pins(text, strict=False) if owner == repo}
+        try:
+            pins = {ref for owner, ref in action_pins(text, strict=False) if owner == repo}
+        except (ValueError, yaml.YAMLError):
+            continue
         if len(pins) == 1 and pins <= versions.keys():
             return versions[pins.pop()]
     return None
@@ -137,7 +157,9 @@ def main() -> None:
     for repo, ref in sorted(pins):
         try:
             finding = review_pin(repo, ref, args.review)
-        except (subprocess.SubprocessError, KeyError, ValueError) as exc:
+            if finding and "sha" in finding:
+                verify_edits(finding)
+        except (subprocess.SubprocessError, KeyError, ValueError, yaml.YAMLError) as exc:
             findings.append(f"- Could not check `{repo}@{ref}` ({exc}).")
             continue
         if not finding:
@@ -164,4 +186,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, yaml.YAMLError) as exc:
+        raise SystemExit(str(exc)) from exc
