@@ -71,13 +71,40 @@ confirm the `Smoke tests` result on passing and failing pull requests and
 check the App's bypass permissions. A valid token alone does not guarantee
 that the version push will succeed.
 
+## Configure the security App
+
+1. As a SimVascular owner, [register the private security App](https://github.com/organizations/SimVascular/settings/apps/new?name=svv-release-security&url=https%3A%2F%2Fgithub.com%2FSimVascular%2FsvVascularize&public=false&webhook_active=false&contents=write&workflows=write&pull_requests=write).
+   Keep webhooks disabled. Grant read and write access to **Contents**,
+   **Workflows** and **Pull requests**. Install it only on
+   `SimVascular/svVascularize`. Give it no bypass of branch protection rules.
+2. Create the `release-security` environment with the same `main` branch
+   restriction as `pypi`. Set its `SECURITY_APP_CLIENT_ID` variable to the
+   new App's client ID. Keep the release recording App separate.
+3. In the App's **Workload federation** settings, [create a policy](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
+   for `SimVascular/svVascularize`, workflow `.github/workflows/release-actions.yml`,
+   branch `main` and only the `schedule` event. Require the additional claim
+   `environment` to equal `release-security`. This lets the proposal job
+   obtain a short-lived installation token without storing a private key.
+
 ## Update a release action
 
 [Check PyPI workflow actions](../.github/workflows/release-actions.yml) rejects
 floating action references on pull requests. Scheduled runs check
 [GitHub advisories](https://docs.github.com/en/rest/security-advisories/global-advisories)
-daily and upstream releases monthly without building or publishing packages.
-If a pin needs review, the run fails and lists it in the summary.
+daily and upstream releases monthly. Findings fail the check and appear in
+the run summary. Only scheduled runs on `main` can propose changes.
+
+The App opens or refreshes one pull request per affected pin. It checks
+for a stable upstream release, a verified commit signature and no matching
+advisories. For a floating or missing pin it tries the previous unambiguous
+pin first. It stops on manual branch edits or a closed pull request.
+
+If an advisory has no verified fix, a separate job uses the repository's
+`GITHUB_TOKEN` to open or reuse a tracking issue. If an API lookup still
+fails after three attempts, check the summary and retry the run. Neither job
+approves, merges or publishes anything.
+
+For an automated or manual update, follow these steps.
 
 1. Review the changes in the upstream repository and confirm that the release
    addresses any reported advisory. Resolve its tag to a commit with
