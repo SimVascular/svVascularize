@@ -7,7 +7,7 @@ on:
       - .github/workflows/release-actions.yml
       - .github/scripts/release_actions.py
   schedule:
-    - cron: "17 * * * *" # Check advisories hourly.
+    - cron: "17 6 * * *" # Check advisories daily.
     - cron: "43 6 1 * *" # Check for new releases monthly.
 
 permissions:

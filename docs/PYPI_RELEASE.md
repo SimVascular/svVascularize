@@ -76,7 +76,7 @@ that the version push will succeed.
 [Check PyPI workflow actions](../.github/workflows/release-actions.yml) rejects
 floating action references on pull requests. Scheduled runs check
 [GitHub advisories](https://docs.github.com/en/rest/security-advisories/global-advisories)
-hourly and upstream releases monthly without building or publishing packages.
+daily and upstream releases monthly without building or publishing packages.
 If a pin needs review, the run fails and lists it in the summary.
 
 1. Review the changes in the upstream repository and confirm that the release
