@@ -94,7 +94,8 @@ def init_telemetry(dsn: Optional[str], release: str, environment: str = "gui") -
             environment=environment,
             default_integrations=False,
             auto_session_tracking=False,
-            send_default_pii=False,
+            # No option for personal data: sentry-sdk 3 rejects send_default_pii, and
+            # _before_send only keeps fields without any.
             before_send=_before_send,
         )
         if _previous_hook is None:
